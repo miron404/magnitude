@@ -55,7 +55,7 @@ use seismic_lang::repack::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Spelling {
     /// Vulkan is not built on macOS; its code still renders in tests there.
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     Glsl,
     Msl,
     Cuda,
@@ -64,7 +64,7 @@ enum Spelling {
 /// How a conversion lookup table is read ([`Spelling::table`]).
 enum TableRead {
     /// The entry itself, read where the device holds the tables.
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     Entry(String),
     /// The declaration of a constant array of the table's words.
     Array(String),
@@ -83,7 +83,7 @@ impl Spelling {
     /// `expression` as a 64-bit unsigned integer.
     fn wide(self, expression: &str) -> String {
         match self {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Glsl => format!("uint64_t({expression})"),
             Self::Msl => format!("ulong({expression})"),
             Self::Cuda => format!("(unsigned long long)({expression})"),
@@ -110,7 +110,7 @@ impl Spelling {
     /// A function's qualifiers.
     fn function(self) -> &'static str {
         match self {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Glsl => "",
             // Inlined before it is optimized: optimized alone, a function
             // is general in the constants every call gives it.
@@ -123,7 +123,7 @@ impl Spelling {
     #[cfg_attr(all(target_os = "macos", not(test), not(feature = "coverage")), allow(unused_variables))]
     fn words_parameter(self, words: u32) -> String {
         match self {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Glsl => format!("out uint words[{words}]"),
             Self::Msl => String::from("thread uint *words"),
             Self::Cuda => String::from("unsigned *words"),
@@ -138,7 +138,7 @@ impl Spelling {
     fn table(self, table: registry::RepackTable, index: &str, name: &str, words: &[u32]) -> TableRead {
         let values = || words.iter().map(|word| format!("{word:#x}u")).collect::<Vec<_>>().join(", ");
         match self {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Glsl => TableRead::Entry(format!("SEISMIC_REPACK_TABLE_{}[{index}]", table.index())),
             Self::Msl => TableRead::Array(format!("constant uint {name}[] = {{{}}};\n", values())),
             Self::Cuda => TableRead::Array(format!("static __device__ const unsigned {name}[] = {{{}}};\n", values())),
@@ -158,7 +158,7 @@ impl Spelling {
     /// rounded to nearest (no contraction into a fused multiply-add).
     fn f32_multiply(self, a: &str, b: &str) -> String {
         match self {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Glsl => format!(
                 "floatBitsToUint(seismic_mul_rn(uintBitsToFloat({a}), uintBitsToFloat({b})))"
             ),
@@ -172,7 +172,7 @@ impl Spelling {
     /// The float bits of the binary16 bits `bits`, widened.
     fn f16_to_f32(self, bits: &str) -> String {
         match self {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Glsl => format!("floatBitsToUint(seismic_f16_to_f32(uint16_t({bits})))"),
             Self::Msl => format!("as_type<uint>(float(as_type<half>(ushort({bits}))))"),
             Self::Cuda => {
@@ -195,9 +195,9 @@ impl Spelling {
 /// device memory (`Glsl`) or in the group memory (`GlslShared`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PacketDialect {
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     Glsl,
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     GlslShared,
     Msl,
 }
@@ -205,7 +205,7 @@ enum PacketDialect {
 impl PacketDialect {
     fn spelling(self) -> Spelling {
         match self {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Glsl | Self::GlslShared => Spelling::Glsl,
             Self::Msl => Spelling::Msl,
         }
@@ -340,14 +340,14 @@ impl Source {
     /// pieces (`planar`, module docs).
     fn parameter(&self, planar: bool) -> &'static str {
         match self {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Packet(PacketDialect::Glsl) if !planar => "uint64_t packet",
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Packet(PacketDialect::Glsl) => "uint64_t codes, uint64_t scale",
             // Byte offsets in the group memory.
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Packet(PacketDialect::GlslShared) if !planar => "uint packet",
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Packet(PacketDialect::GlslShared) => "uint codes, uint scale",
             // Metal: any address space's packet (`{name}_view`).
             Self::Packet(PacketDialect::Msl) if !planar => "P packet",
@@ -555,7 +555,7 @@ pub(super) fn render_conversion_code(
             Source::Packet(PacketDialect::Msl)
         }
         // Device memory's views; the group memory's are the prefix's.
-        #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+        #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
         Dialect::Vulkan(_) => {
             // A read's alignment is a size's the packet alignment allows
             // (every piece's at most it).
@@ -579,7 +579,7 @@ pub(super) fn render_conversion_code(
     let template = match spelling {
         Spelling::Cuda => "template <typename S> ",
         Spelling::Msl => "template <typename P> ",
-        #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+        #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
         Spelling::Glsl => "",
     };
     let function = spelling.function();
@@ -654,7 +654,7 @@ pub(super) fn render_conversion_code(
     };
     render(out, "", &source);
     // Vulkan's again over the group memory (module docs).
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     if let Dialect::Vulkan(_) = dialect {
         render(out, "_SHARED", &Source::Packet(PacketDialect::GlslShared));
     }
@@ -757,7 +757,7 @@ fn render_lookups(out: &mut String, name: &str, words: &WordTable, spelling: Spe
         } else {
             let array = format!("{name}_entries_{first}");
             match spelling.table(source, "index", &array, table) {
-                #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+                #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
                 TableRead::Entry(entry) => entry,
                 TableRead::Array(declaration) => {
                     out.push_str(&declaration);
@@ -1039,14 +1039,14 @@ impl<'a> Code<'a> {
     /// (`placed_block`).
     fn block(&mut self, block: u32) {
         match self.reads {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Reads::Packet(PacketDialect::Glsl | PacketDialect::GlslShared) => self.straight_block(block),
             _ => self.placed_block(block),
         }
     }
 
     /// Block `block` as straight-line code: the OR of its groups' members.
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     fn straight_block(&mut self, block: u32) {
         let words = self.words;
         let record = words.block_words(block);
@@ -1145,7 +1145,7 @@ impl<'a> Code<'a> {
     }
 
     /// Member `m` of `group`, placed (straight-line code).
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     fn member(&mut self, group: Group, m: u32) -> String {
         let piece = group.piece;
         let shift = piece.shift.wrapping_add(group.displacement(m, 1) as u32);
@@ -1218,7 +1218,7 @@ impl<'a> Code<'a> {
 
     /// The `length` bits of the next run visited from source bit `bit` (a
     /// member's), in the low bits of a word (straight-line code).
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     fn source_run(&mut self, bit: u32, length: u32) -> String {
         let moved = self.slot(self.visited).map(|slot| self.moved(slot));
         self.visited += 1;
@@ -1298,9 +1298,9 @@ impl<'a> Code<'a> {
         let view = piece.view(moved.map(|moved| moved.slot), size, alignment);
         let base = piece.base();
         let declaration = match (self.reads, moved) {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             (Reads::Packet(PacketDialect::Glsl), None) => format!("{name}_{size}_{alignment} {view} = {name}_{size}_{alignment}({base});", name = self.name),
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             (Reads::Packet(PacketDialect::Glsl), Some(moved)) => format!(
                 "{name}_{size}_{alignment} {view} = {name}_{size}_{alignment}({base} + uint64_t(int64_t(d{}b)));",
                 moved.slot,
@@ -1308,9 +1308,9 @@ impl<'a> Code<'a> {
             ),
             // The view's first element: the packet's byte offset (a
             // multiple of the alignment) in `size`-byte elements.
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             (Reads::Packet(PacketDialect::GlslShared), None) => format!("const uint {view} = {base} / {size}u;"),
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             (Reads::Packet(PacketDialect::GlslShared), Some(moved)) => {
                 format!("const uint {view} = uint(int({base}) + d{}b) / {size}u;", moved.slot)
             }
@@ -1323,9 +1323,9 @@ impl<'a> Code<'a> {
         self.declare(view.clone(), declaration);
         let local = format!("{view}_{index}");
         let load = match self.reads {
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Reads::Packet(PacketDialect::Glsl) => spelling.word(&format!("{view}.v[{index}]")),
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Reads::Packet(PacketDialect::GlslShared) => {
                 spelling.word(&format!("seismic_shared_u{}[{view} + {index}u]", 8 * size))
             }
@@ -1338,7 +1338,7 @@ impl<'a> Code<'a> {
     /// A local holding member `m` of `group`'s value whose record is at
     /// `record` (straight-line code): its postfix ops, visiting its runs,
     /// its runs displaced; evaluated on first use, once.
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     fn value(&mut self, group: Group, record: u32, m: u32) -> (String, u32) {
         let parameters = self.parameters(group);
         let key = (

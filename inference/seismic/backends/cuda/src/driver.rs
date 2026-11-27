@@ -49,10 +49,10 @@ macro_rules! driver {
                 for name in names {
                     // CUDA driver symbols have the documented C ABI. Keeping the
                     // library in `Driver` preserves every copied function pointer.
-                    let library = match unsafe { Library::new(name) } {
+                    let library = match unsafe { crate::load_library(name) } {
                         Ok(library) => library,
                         Err(error) => {
-                            errors.push(error.to_string());
+                            errors.push(error);
                             continue;
                         }
                     };

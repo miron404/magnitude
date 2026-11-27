@@ -29,9 +29,10 @@ libc.workspace = true
 
 # Vulkan is built on Linux and Windows only.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-seismic-vulkan.workspace = true
+seismic-vulkan = { workspace = true, optional = true }
 
 [features]
+vulkan = ["dep:seismic-vulkan"]
 # Host samples recorded on real machines (`fixtures`), for other crates'
 # tests.
 fixtures = []

@@ -24,5 +24,8 @@ seismic-topology = { workspace = true, features = ["fixtures"] }
 # The formation build identity (`toolchain::FORMATION_BUILD`).
 magnitude-source-identity = { path = "../../../engine/source-identity" }
 
+[features]
+nvidia-driver = []
+
 [lints]
 workspace = true

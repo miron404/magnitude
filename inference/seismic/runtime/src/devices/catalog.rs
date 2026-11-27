@@ -163,10 +163,12 @@ impl Devices {
         store: &dyn crate::artifacts::ArtifactStore,
         deadline: std::time::Instant,
     ) -> Result<crate::probes::ProbeRun, OpenError> {
+        #[cfg(not(all(feature = "vulkan", not(target_os = "macos"))))]
+        let _ = (store, deadline);
         let topology = self.topology();
         let selector = topology.executor(id).ok_or(OpenError::Stale(id))?.selector();
         match selector {
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             ExecutorSelector::Vulkan { uuid } => {
                 let identity = topology.executor_identity(id).ok_or(OpenError::Stale(id))?;
                 let unavailable = |reason: String| OpenError::Unavailable { selector, reason };
@@ -182,8 +184,11 @@ impl Devices {
                     deadline,
                 ))
             }
-            #[cfg(target_os = "macos")]
-            ExecutorSelector::Vulkan { .. } => unreachable!("this build discovers no Vulkan executor"),
+            #[cfg(not(all(feature = "vulkan", not(target_os = "macos"))))]
+            ExecutorSelector::Vulkan { .. } => Err(OpenError::Unavailable {
+                selector,
+                reason: "this build has no Vulkan runtime".into(),
+            }),
             // Their backends declare no probes.
             ExecutorSelector::HostCpu | ExecutorSelector::Metal { .. } | ExecutorSelector::Cuda { .. } => {
                 Ok(crate::probes::ProbeRun::default())

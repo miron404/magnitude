@@ -799,7 +799,7 @@ pub mod device {
         pub fn has_side_queue(&self) -> bool {
             match &self.kind {
                 OpenedKind::Cuda(_) => true,
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
                 OpenedKind::Vulkan(opened) => opened.service().has_side_queue(),
                 OpenedKind::Cpu(_) => false,
                 #[cfg(target_os = "macos")]
@@ -816,7 +816,7 @@ pub mod device {
         /// separate driver-bounded GTT heap.
         pub fn host_tier_headroom(&self) -> Option<u64> {
             match &self.kind {
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
                 OpenedKind::Vulkan(opened) => opened.service().host_tier_headroom(),
                 _ => None,
             }
@@ -831,7 +831,7 @@ pub mod device {
         /// empty without; `None` on every other backend.
         pub fn forms_matrix_path(&self) -> Option<bool> {
             match &self.kind {
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
                 OpenedKind::Vulkan(opened) => Some(opened.service().formation().matrix_hardware),
                 _ => None,
             }
@@ -941,7 +941,7 @@ pub mod device {
                 #[cfg(target_os = "macos")]
                 OpenedKind::Metal(_) => true,
                 OpenedKind::Cuda(opened) => opened.service().allocations_in_process_footprint(),
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
                 OpenedKind::Vulkan(_) => false,
             }
         }
@@ -977,7 +977,7 @@ pub mod device {
         /// here.
         pub fn reconcile_driver_memory(&self) -> Option<crate::memory::Grant> {
             match &self.kind {
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
                 OpenedKind::Vulkan(opened) => Some(crate::memory::Grant { left: opened.service().reconcile_driver_memory() }),
                 #[cfg(target_os = "macos")]
                 OpenedKind::Metal(opened) => {

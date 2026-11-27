@@ -9,7 +9,7 @@ license.workspace = true
 # types. The service and the standalone engine mount its router.
 [dependencies]
 magnitude-service-utils.workspace = true
-axum = { version = "0.8.9", features = ["ws"] }
+axum = "0.8.9"
 base64.workspace = true
 futures-util.workspace = true
 magnitude-chat = { path = "../chat" }
@@ -21,6 +21,10 @@ tokio = { workspace = true, features = ["rt", "time"] }
 tokio-stream = "0.1.18"
 tracing.workspace = true
 utoipa.workspace = true
+
+[features]
+default = ["extended-protocols"]
+extended-protocols = ["axum/ws"]
 
 [dev-dependencies]
 http-body-util = "0.1.3"

@@ -145,7 +145,7 @@ enum Timeline {
     #[cfg(target_os = "macos")]
     Metal(&'static seismic_metal::LaunchTimestamps),
     Cuda(seismic_cuda::direct::TimelineAnchor),
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     Vulkan(seismic_vulkan::direct::TimelineAnchor),
 }
 
@@ -201,7 +201,7 @@ impl SubmissionTrace {
                 seismic_cuda::direct::TimelineAnchor::record(opened.service(), host_seconds)
                     .map_err(TraceError::Execution)?,
             ),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             OpenedKind::Vulkan(opened) => Timeline::Vulkan(
                 seismic_vulkan::direct::TimelineAnchor::record(opened.service(), host_seconds)
                     .map_err(TraceError::Execution)?,
@@ -281,7 +281,7 @@ impl SubmissionTrace {
             (Committed::Cuda(_), _) => {
                 unreachable!("a CUDA device trace always holds a CUDA timeline")
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             (Committed::Vulkan(submission), Timeline::Vulkan(anchor)) => {
                 submission.finish().map_err(execution)?;
                 (
@@ -290,7 +290,7 @@ impl SubmissionTrace {
                     submission.queue_submissions(anchor).map_err(execution)?,
                 )
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             (Committed::Vulkan(_), _) => {
                 unreachable!("a Vulkan device trace always holds a Vulkan timeline")
             }

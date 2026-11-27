@@ -129,7 +129,7 @@ struct Placed {
 struct Kind {
     id: u32,
     path: AccessPathId,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     store: Arc<dyn Store>,
 }
 
@@ -197,7 +197,7 @@ impl DeviceStores {
                 Kind {
                     id: kind.native().id,
                     path,
-                    #[cfg(not(target_os = "macos"))]
+                    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
                     store: of(topology.access_path(path).expect("a kind's path belongs to its topology").store()),
                 }
             })
@@ -247,7 +247,7 @@ impl DeviceStores {
     }
 
     /// Each of the executor's kinds and its store.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     pub(crate) fn kind_stores(&self) -> Vec<(u32, Arc<dyn Store>)> {
         self.kinds.iter().map(|kind| (kind.id, kind.store.clone())).collect()
     }

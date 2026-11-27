@@ -59,4 +59,7 @@ pub mod native;
 pub mod pool;
 pub mod probes;
 mod resources;
-mod telemetry;
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}

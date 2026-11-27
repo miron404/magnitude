@@ -1,44 +1,45 @@
-//! `magnitude-engine`: serve one explicit local model. The engine loads
-//! in-process (the same worker and protocol a worker process runs), after
-//! the model's Prepare in a worker process of this executable when the
-//! kernel cache lacks tuning records (a load never searches), and the
-//! engine's protocol library serves it, with the standalone routes the
-//! benchmark adapters use: `/health`, `/v1/models` and `/v1/count`.
-use axum::Json;
-use axum::Router;
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use futures_util::future::BoxFuture;
+//! Local model loading and the native CLI entry points.
+#[cfg(feature = "server")]
+mod api;
+mod terminal;
+
 use magnitude_engine::chat::SessionLimits;
 use magnitude_engine::composition::{EngineConfiguration, start_in_process};
-use magnitude_engine::invocation::{InvocationSource, SingleEngine};
+use magnitude_engine::invocation::SingleEngine;
 use magnitude_engine::options::{
-    DraftPolicy, ExecutionManifest, ModelMethod, ModelPolicy, PackageOptions, ProjectorSelection,
+    DraftPolicy, ModelMethod, ModelPolicy, PackageOptions, ProjectorSelection,
     standard_service_limits,
 };
-use magnitude_engine::telemetry::{DEFAULT_TRACES_ENDPOINT, Telemetry, log_to_stderr};
+use magnitude_engine::telemetry::log_to_stderr;
 use magnitude_engine::worker::transport::stdio_worker_transport;
-use magnitude_engine::worker::{EngineClient, WorkerExit, serve_worker};
+use magnitude_engine::worker::{WorkerExit, serve_worker};
 use magnitude_executor::platform::{DeviceRequest, ReleaseRate};
-use magnitude_executor::{ExecutionPath, WeightBound, TuningSettings};
-use magnitude_serving::engine::{EngineHost, EngineInvocation};
-use magnitude_serving::{
-    HostChat, LoadProgress, ModelInvocation, ServedModels, Serving, ServingError,
-};
+use magnitude_executor::{ExecutionPath, TuningSettings, WeightBound};
 use magnitude_state::KvCodec;
-use serde_json::json;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+enum Mode {
+    Chat {
+        prompt: Option<String>,
+        max_tokens: NonZeroU32,
+    },
+    Bench {
+        prompt: Option<String>,
+        max_tokens: NonZeroU32,
+        runs: NonZeroUsize,
+    },
+    #[cfg(feature = "server")]
+    Serve(SocketAddr),
+}
+
 struct Options {
+    mode: Mode,
     target_shards: Vec<PathBuf>,
     projector: ProjectorSelection,
     draft: Option<PathBuf>,
-    host: String,
-    port: u16,
     served_model: String,
     context_tokens: Option<usize>,
     output_capacity: usize,
@@ -50,19 +51,51 @@ struct Options {
     numerical_profile: Option<magnitude_executor::NumericalProfile>,
     lookahead: bool,
     weight_bound: Option<WeightBound>,
-    telemetry_endpoint: String,
     device: DeviceRequest,
     kernel_cache: Option<PathBuf>,
     tuning: TuningSettings,
     tuning_trace: Option<PathBuf>,
 }
 
-const USAGE: &str = "magnitude-engine --model TARGET.gguf [--projector PROJECTOR.gguf | --no-projector] \
-[--draft DRAFT.gguf] [--host ADDR] [--port N] [--served-model NAME] [--context-tokens N] \
-[--output-capacity N] [--prefill-tokens N] [--method auto|plain|mtp|dflash|dspark|dflash2|lilicorr] [--mtp-proposals N] [--draft-budget JSON|adaptive] \
-[--kv-codec dense|affine-k8v4] [--numerical-profile JSON_FILE] [--lookahead on|off] [--weight-cap BYTES | --device-room BYTES] [--telemetry URL] \
-[--device auto|metal|cuda|vulkan|cpu|SELECTOR] [--cache-dir DIR] \
-[--tuning-budget SECONDS] [--fresh-tuning] [--tuning-trace FILE]";
+const USAGE: &str = "Usage: magnitude-engine [chat|bench|serve] --model TARGET.gguf [OPTIONS]
+
+  chat    Read turns from the terminal (default), or use --prompt for one turn
+  bench   Measure a fixed generation workload in process (--runs, default 3)
+  serve   Serve OpenAI Chat Completions over loopback (build with --features server)
+
+  --prompt TEXT --max-tokens N                      Chat and bench only
+  --host IP --port N --served-model NAME            Serve only, loopback by default
+  --model FILE                                     Repeat for GGUF shards
+  --device cpu|auto|vulkan|SELECTOR                 CPU by default, Vulkan is opt-in
+  --projector FILE | --no-projector
+  --draft FILE --method auto|plain|mtp|dflash|dspark|dflash2|lilicorr
+  --mtp-proposals N --draft-budget JSON|adaptive
+  --context-tokens N --output-capacity N --prefill-tokens N
+  --kv-codec dense|affine-k8v4 --numerical-profile JSON_FILE --lookahead on|off
+  --weight-cap BYTES | --device-room BYTES
+  --cache-dir DIR --tuning-budget SECONDS --fresh-tuning --tuning-trace FILE";
+
+fn server_mode(address: SocketAddr) -> Result<Mode, String> {
+    #[cfg(feature = "server")]
+    {
+        Ok(Mode::Serve(address))
+    }
+    #[cfg(not(feature = "server"))]
+    {
+        let _ = address;
+        Err("serve requires a build with --features server".into())
+    }
+}
+
+fn loopback(host: &str) -> Result<IpAddr, String> {
+    if host == "localhost" {
+        return Ok(Ipv4Addr::LOCALHOST.into());
+    }
+    host.parse::<IpAddr>()
+        .ok()
+        .filter(IpAddr::is_loopback)
+        .ok_or_else(|| "--host requires a loopback IP address or localhost".into())
+}
 
 /// The load's one weight bound, `given`: `--weight-cap` and `--device-room`
 /// bound the weights in ways of their own, so a load takes one of them.
@@ -99,13 +132,21 @@ where
         .map_err(|error| format!("{flag}: {error}"))
 }
 
-fn parse() -> Result<Options, String> {
+fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let mut args = args.peekable();
+    let command = match args.peek().map(String::as_str) {
+        Some("chat" | "bench" | "serve") => args.next(),
+        _ => None,
+    };
+    let mut prompt = None;
+    let mut max_tokens = None;
+    let mut runs = None;
     let defaults = ModelPolicy::default();
     let mut target_shards = Vec::new();
     let mut projector = ProjectorSelection::Discover;
     let mut draft = None;
-    let mut host = "127.0.0.1".to_owned();
-    let mut port = 8080;
+    let mut host = None;
+    let mut port = None;
     let mut served_model = None;
     let mut context_tokens = None;
     let mut output_capacity = 256;
@@ -117,12 +158,10 @@ fn parse() -> Result<Options, String> {
     let mut numerical_profile = defaults.numerical_profile;
     let mut lookahead = defaults.lookahead;
     let mut weight_bound = defaults.weight_bound;
-    let mut telemetry_endpoint = DEFAULT_TRACES_ENDPOINT.to_owned();
-    let mut device = DeviceRequest::Automatic;
+    let mut device = DeviceRequest::Backend(seismic::BackendName::Cpu);
     let mut kernel_cache = None;
     let mut tuning = TuningSettings::STANDARD;
     let mut tuning_trace = None;
-    let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--model" => target_shards.push(PathBuf::from(value(&flag, &mut args)?)),
@@ -131,8 +170,11 @@ fn parse() -> Result<Options, String> {
             }
             "--no-projector" => projector = ProjectorSelection::Disabled,
             "--draft" => draft = Some(PathBuf::from(value(&flag, &mut args)?)),
-            "--host" => host = value(&flag, &mut args)?,
-            "--port" => port = number(&flag, &mut args)?,
+            "--prompt" => prompt = Some(value(&flag, &mut args)?),
+            "--max-tokens" => max_tokens = Some(number(&flag, &mut args)?),
+            "--runs" => runs = Some(number(&flag, &mut args)?),
+            "--host" => host = Some(loopback(&value(&flag, &mut args)?)?),
+            "--port" => port = Some(number(&flag, &mut args)?),
             "--served-model" => served_model = Some(value(&flag, &mut args)?),
             "--context-tokens" => context_tokens = Some(number(&flag, &mut args)?),
             "--output-capacity" => output_capacity = number(&flag, &mut args)?,
@@ -157,12 +199,16 @@ fn parse() -> Result<Options, String> {
             "--kv-codec" => kv_codec = Some(value(&flag, &mut args)?.parse()?),
             "--numerical-profile" => {
                 let path = value(&flag, &mut args)?;
-                numerical_profile = Some(magnitude_executor::NumericalProfile::read(path.as_ref())?);
+                numerical_profile =
+                    Some(magnitude_executor::NumericalProfile::read(path.as_ref())?);
             }
             "--lookahead" => lookahead = switch(&flag, &value(&flag, &mut args)?)?,
-            "--weight-cap" => weight_bound = bound(weight_bound, WeightBound::Cap(number(&flag, &mut args)?))?,
-            "--device-room" => weight_bound = bound(weight_bound, WeightBound::Room(number(&flag, &mut args)?))?,
-            "--telemetry" => telemetry_endpoint = value(&flag, &mut args)?,
+            "--weight-cap" => {
+                weight_bound = bound(weight_bound, WeightBound::Cap(number(&flag, &mut args)?))?
+            }
+            "--device-room" => {
+                weight_bound = bound(weight_bound, WeightBound::Room(number(&flag, &mut args)?))?
+            }
             "--device" => {
                 device = value(&flag, &mut args)?
                     .parse()
@@ -178,12 +224,61 @@ fn parse() -> Result<Options, String> {
             }
             "--fresh-tuning" => tuning.fresh = true,
             "--tuning-trace" => tuning_trace = Some(PathBuf::from(value(&flag, &mut args)?)),
+            "--version" | "-V" => {
+                println!("magnitude-engine {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
             "--help" | "-h" => {
                 println!("{USAGE}");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown flag: {other} (try --help)")),
         }
+    }
+    let listener_options = host.is_some() || port.is_some();
+    // The upstream benchmark adapter requests its listener with --host/--port.
+    let serve = command.as_deref() == Some("serve") || (command.is_none() && listener_options);
+    let mode = if serve {
+        if prompt.is_some() || max_tokens.is_some() || runs.is_some() {
+            return Err("--prompt, --max-tokens, and --runs apply to chat or bench".into());
+        }
+        server_mode(SocketAddr::new(
+            host.unwrap_or(Ipv4Addr::LOCALHOST.into()),
+            port.unwrap_or(8080),
+        ))?
+    } else {
+        if listener_options || served_model.is_some() {
+            return Err("--host, --port, and --served-model require serve".into());
+        }
+        if command.as_deref() == Some("bench") {
+            Mode::Bench {
+                prompt,
+                max_tokens: max_tokens.unwrap_or(NonZeroU32::new(64).unwrap()),
+                runs: runs.unwrap_or(NonZeroUsize::new(3).unwrap()),
+            }
+        } else {
+            if runs.is_some() {
+                return Err("--runs requires bench".into());
+            }
+            Mode::Chat {
+                prompt,
+                max_tokens: max_tokens.unwrap_or(NonZeroU32::new(256).unwrap()),
+            }
+        }
+    };
+    let backend = match device {
+        DeviceRequest::Automatic => None,
+        DeviceRequest::Backend(backend) => Some(backend),
+        DeviceRequest::Selector(selector) => Some(selector.backend()),
+    };
+    match backend {
+        Some(seismic::BackendName::Vulkan) if !cfg!(feature = "vulkan") => {
+            return Err("Vulkan requires a build with --features vulkan".into());
+        }
+        Some(seismic::BackendName::Cuda | seismic::BackendName::Metal) => {
+            return Err("the Linux CLI supports CPU and Vulkan devices".into());
+        }
+        _ => {}
     }
     if target_shards.is_empty() {
         return Err("--model is required".into());
@@ -199,11 +294,10 @@ fn parse() -> Result<Options, String> {
         return Err("context, output capacity, and prefill tokens must be positive".into());
     }
     Ok(Options {
+        mode,
         target_shards,
         projector,
         draft,
-        host,
-        port,
         served_model,
         context_tokens,
         output_capacity,
@@ -215,103 +309,11 @@ fn parse() -> Result<Options, String> {
         numerical_profile,
         lookahead,
         weight_bound,
-        telemetry_endpoint,
         device,
         kernel_cache,
         tuning,
         tuning_trace,
     })
-}
-
-/// The standalone engine's one served model.
-struct Standalone {
-    engine: SingleEngine,
-    limits: SessionLimits,
-}
-
-impl ServedModels for Standalone {
-    fn invoke(
-        &self,
-        model: &str,
-        _progress: Option<LoadProgress>,
-    ) -> BoxFuture<'_, Result<Box<dyn ModelInvocation>, ServingError>> {
-        let model = model.to_owned();
-        Box::pin(async move {
-            let invocation = self.engine.resolve(&model).await?;
-            Ok(Box::new(EngineInvocation::new(invocation, self.limits))
-                as Box<dyn ModelInvocation>)
-        })
-    }
-
-    fn host(&self, model: &str) -> BoxFuture<'_, Result<Arc<dyn HostChat>, ServingError>> {
-        let model = model.to_owned();
-        Box::pin(async move {
-            let invocation = self.engine.resolve(&model).await?;
-            Ok(Arc::new(EngineHost::new(invocation.host)) as Arc<dyn HostChat>)
-        })
-    }
-}
-
-/// What `/health` and `/v1/models` report.
-#[derive(Clone)]
-struct Identity {
-    model: String,
-    context_tokens: u64,
-    vocabulary: u64,
-    /// What the load decodes with (`drafting`).
-    drafting: serde_json::Value,
-    engine: EngineClient,
-}
-
-/// What a load decodes with, as its resolved policy states it
-/// (`ModelPolicy::resolve`): the method it serves (`plain` for a load that
-/// drafts nothing, a drafter it could not admit included), the widest draft a
-/// round may propose, and how rounds take their budget: `Adaptive` (each
-/// round chooses), `{"Fixed": {"generated", "verified"}}`, or null for a
-/// plain load or a fixed width alone (every round proposes `proposals`).
-fn drafting(manifest: &ExecutionManifest) -> Result<serde_json::Value, String> {
-    let model = &manifest.model;
-    Ok(json!({
-        "method": model.served_method(&manifest.definition)?.name(),
-        "proposals": model.method.proposals(),
-        "policy": model.draft_policy,
-    }))
-}
-
-async fn health(State(identity): State<Identity>) -> Response {
-    match identity.engine.check() {
-        Ok(()) => Json(json!({
-            "model": identity.model,
-            "context_tokens": identity.context_tokens,
-            "vocabulary": identity.vocabulary,
-            "drafting": identity.drafting,
-            "ready": true,
-        }))
-        .into_response(),
-        Err(error) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error": {"message": error.to_string(), "type": "server_error"}})),
-        )
-            .into_response(),
-    }
-}
-
-async fn models(State(identity): State<Identity>) -> Json<serde_json::Value> {
-    Json(json!({
-        "object": "list",
-        "data": [{"id": identity.model, "object": "model", "created": 0, "owned_by": "magnitude"}],
-    }))
-}
-
-async fn memory(State(identity): State<Identity>) -> Response {
-    match identity.engine.observe().await {
-        Ok(observation) => Json(json!(observation)).into_response(),
-        Err(error) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error": {"message": error.to_string(), "type": "server_error"}})),
-        )
-            .into_response(),
-    }
 }
 
 /// The argument this executable runs the engine's worker under: what it
@@ -346,14 +348,17 @@ fn start() {
 
 fn run() -> Result<(), String> {
     let load_started = Instant::now();
-    let options = parse()?;
-    let _telemetry = Telemetry::open(&options.telemetry_endpoint);
+    let options = parse(std::env::args().skip(1))?;
     log_to_stderr()?;
     let mut service = standard_service_limits();
     service.prefill_tokens = options.prefill_tokens;
     // The machine's figures live in the kernel cache, keyed by its host.
     let topology = match &options.kernel_cache {
-        Some(_) => Some(seismic::Devices::discover(&[]).map_err(|error| error.to_string())?.topology()),
+        Some(_) => Some(
+            seismic::Devices::discover(&[])
+                .map_err(|error| error.to_string())?
+                .topology(),
+        ),
         None => None,
     };
     let release = ReleaseRate::of_machine(options.kernel_cache.as_deref().zip(topology.as_deref()));
@@ -391,7 +396,8 @@ fn run() -> Result<(), String> {
     );
     let geometry = &resolved.host.definition().decoder;
     let (context_tokens, vocabulary) = (geometry.context_limit, geometry.vocabulary);
-    let drafting = drafting(&resolved.manifest)?;
+    #[cfg(feature = "server")]
+    let drafting = api::drafting(&resolved.manifest)?;
     let worker_started = Instant::now();
     let mut reported = None;
     let mut worker = std::process::Command::new(
@@ -413,56 +419,73 @@ fn run() -> Result<(), String> {
     );
     let backend = ready.ready_info().backend;
     let (host, engine, _) = ready.into_parts();
-    let identity = Identity {
-        model: options.served_model.clone(),
+    let limits = SessionLimits {
+        output_capacity: options.output_capacity,
+        max_output_bytes: 8 << 20,
+    };
+    eprintln!(
+        "magnitude-engine: model={} path=native backend={} context={} vocabulary={} ready in {:.2} s",
+        options.served_model,
+        backend.as_str(),
+        context_tokens,
+        vocabulary,
+        load_started.elapsed().as_secs_f64()
+    );
+    let runtime = seismic_threads_tokio::runtime().map_err(|error| error.to_string())?;
+    #[cfg(feature = "server")]
+    let identity = api::Identity::new(
+        options.served_model.clone(),
         context_tokens,
         vocabulary,
         drafting,
-        engine: engine.clone(),
-    };
-    let serving = Serving::new(Arc::new(Standalone {
-        engine: SingleEngine::new(options.served_model.clone(), host, engine),
-        limits: SessionLimits {
-            output_capacity: options.output_capacity,
-            max_output_bytes: 8 << 20,
-        },
-    }));
-    let app = Router::new()
-        .route("/health", get(health))
-        .route("/v1/models", get(models))
-        .route("/v1/memory", get(memory))
-        .with_state(identity)
-        .merge(
-            Router::new()
-                .route(
-                    "/v1/count",
-                    post(magnitude_serving::chat::count_chat_tokens),
-                )
-                .with_state(serving.clone()),
-        )
-        .merge(magnitude_serving::router(serving));
-    let runtime = seismic_threads_tokio::runtime().map_err(|error| error.to_string())?;
+        engine.clone(),
+    );
+    let engine = SingleEngine::new(options.served_model, host, engine);
     runtime.block_on(async move {
-        let listener = tokio::net::TcpListener::bind((options.host.as_str(), options.port))
-            .await
-            .map_err(|error| format!("binding {}:{}: {error}", options.host, options.port))?;
-        let address = listener
-            .local_addr()
-            .map_err(|error| format!("reading bound listener address: {error}"))?;
-        eprintln!(
-            "magnitude-engine: model={} path=native backend={} context={} vocabulary={}",
-            options.served_model,
-            backend.as_str(),
-            context_tokens,
-            vocabulary,
-        );
-        eprintln!("magnitude-engine: serving http://{address}/v1/chat/completions");
-        eprintln!(
-            "magnitude-engine: load to serving in {:.2} s",
-            load_started.elapsed().as_secs_f64()
-        );
-        axum::serve(listener, app)
-            .await
-            .map_err(|error| error.to_string())
+        match options.mode {
+            Mode::Chat { prompt, max_tokens } => {
+                terminal::chat(engine, limits, prompt, max_tokens).await
+            }
+            Mode::Bench {
+                prompt,
+                max_tokens,
+                runs,
+            } => terminal::bench(engine, limits, prompt, max_tokens, runs).await,
+            #[cfg(feature = "server")]
+            Mode::Serve(address) => api::serve(engine, limits, identity, address).await,
+        }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listener_addresses_are_loopback_literals() {
+        for host in ["localhost", "127.0.0.1", "::1"] {
+            assert!(loopback(host).unwrap().is_loopback());
+        }
+        for host in ["0.0.0.0", "::", "192.0.2.1", "example.org"] {
+            assert!(loopback(host).is_err());
+        }
+    }
+
+    #[test]
+    fn terminal_defaults_to_cpu_and_rejects_zero_runs() {
+        let options = parse(["--model", "local.gguf"].into_iter().map(String::from)).unwrap();
+        assert!(matches!(options.mode, Mode::Chat { .. }));
+        assert_eq!(
+            options.device,
+            DeviceRequest::Backend(seismic::BackendName::Cpu)
+        );
+        assert!(
+            parse(
+                ["bench", "--model", "local.gguf", "--runs", "0"]
+                    .into_iter()
+                    .map(String::from)
+            )
+            .is_err()
+        );
+    }
 }

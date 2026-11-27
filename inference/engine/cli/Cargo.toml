@@ -11,17 +11,21 @@ name = "magnitude-engine"
 path = "src/main.rs"
 
 [dependencies]
-axum = "0.8.9"
-futures-util.workspace = true
+axum = { version = "0.8.9", optional = true }
+futures-util = { workspace = true, optional = true }
+magnitude-chat = { path = "../chat" }
 magnitude-engine = { path = ".." }
 magnitude-executor = { path = "../executor" }
-magnitude-serving = { path = "../serving" }
+magnitude-serving = { path = "../serving", default-features = false, optional = true }
 magnitude-state = { path = "../state" }
 seismic.workspace = true
-seismic-threads.workspace = true
 seismic-threads-tokio.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal"] }
+tokio.workspace = true
+
+[features]
+server = ["dep:axum", "dep:futures-util", "dep:magnitude-serving", "tokio/net"]
+vulkan = ["seismic/vulkan"]
 
 [lints]
 workspace = true

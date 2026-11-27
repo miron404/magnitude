@@ -27,7 +27,7 @@ use seismic_lang::registry;
 use seismic_lang::repack::WordTable;
 
 mod conversion;
-#[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+#[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
 pub(crate) mod vulkan;
 
 /// Source dialects with a generated prefix. CPU implementations are Rust and
@@ -40,7 +40,7 @@ pub(crate) enum Dialect {
     Cuda(CudaFeatures),
     /// GLSL 4.60 compute for Vulkan 1.3, with the device's feature macros.
     /// Vulkan is not built on macOS; its prefix still renders in tests there.
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     Vulkan(vulkan::VulkanFeatures),
 }
 
@@ -50,7 +50,7 @@ impl Dialect {
         match self {
             Self::Metal(_) => registry::BackendName::Metal,
             Self::Cuda(_) => registry::BackendName::Cuda,
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Vulkan(_) => registry::BackendName::Vulkan,
         }
     }
@@ -61,7 +61,7 @@ impl Dialect {
         match self {
             Self::Metal(features) => features.device,
             Self::Cuda(features) => features.device,
-            #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+            #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
             Self::Vulkan(features) => features.device,
         }
     }
@@ -157,7 +157,7 @@ fn literal(dialect: Dialect, value: u64) -> String {
     match dialect {
         Dialect::Metal(_) => format!("((ulong){value})"),
         Dialect::Cuda(_) => format!("((unsigned long long){value})"),
-        #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+        #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
         Dialect::Vulkan(_) => format!("uint64_t({value}ul)"),
     }
 }
@@ -169,7 +169,7 @@ fn literal(dialect: Dialect, value: u64) -> String {
 fn quotient(dialect: Dialect, numerator: &str, divisor: u64) -> String {
     match dialect {
         Dialect::Metal(_) | Dialect::Cuda(_) => format!("(({numerator}) / {divisor})"),
-        #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+        #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
         Dialect::Vulkan(_) => {
             assert!(
                 (1..1 << 16).contains(&divisor),
@@ -492,7 +492,7 @@ pub(crate) fn static_geometry(
 
 /// The element-kind constant (`element.glsl`) of a floating dense representation: the kind its
 /// Vulkan handle carries.
-#[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+#[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
 fn vulkan_element_kind(representation: RepresentationId) -> &'static str {
     match &registry::representation_info(representation).kind {
         registry::RepresentationKind::Dense(seismic_lang::types::DType::F32) => "ELEMENT_F32",
@@ -531,12 +531,12 @@ fn render_owner_handle(
             "#define {declaration}(name) device const slab::Table<ELEMENT_OF({element_prefix})> *name [[buffer({buffer})]]\n"
         )),
         // A Vulkan handle wraps the buffer's device address; an address table's is the table's.
-        #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+        #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
         (Dialect::Vulkan(_), false) => {
             let kind = vulkan_element_kind(representation);
             out.push_str(&format!("#define {expression} Out(SEISMIC_PTR({buffer}), {kind})\n"))
         }
-        #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+        #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
         (Dialect::Vulkan(_), true) => {
             let kind = vulkan_element_kind(representation);
             out.push_str(&format!("#define {expression} SlabOut(SEISMIC_PTR({buffer}), {kind})\n"))
@@ -614,7 +614,7 @@ fn render_source_with(
     let mut prefix = match dialect {
         Dialect::Metal(features) => metal_header(features),
         Dialect::Cuda(features) => cuda_header(features),
-        #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+        #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
         Dialect::Vulkan(features) => {
             // The conversions' tile rows as a signed literal, for the
             // library's `#if`s (`<seismic/repack.glsl>`).
@@ -947,7 +947,7 @@ fn render_source_with(
         buffer += 1;
     }
     debug_assert_eq!(bound.len(), buffer);
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     if let Dialect::Vulkan(_) = dialect {
         prefix.push_str(&vulkan::tail(&bound));
         debug_assert_eq!(word, word_count(schema) + emitted_words(implementation) + runtime_parameters.len());
@@ -1505,11 +1505,11 @@ fn render_representation(
     }
     // GLSL's preprocessor pastes no tokens in `#if`: Vulkan libraries read a
     // tensor's axes through its prefix.
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     if matches!(dialect, Dialect::Vulkan(_)) {
         render_axes_tuple(out, prefix, info);
     }
-    #[cfg(not(any(not(target_os = "macos"), test, feature = "coverage")))]
+    #[cfg(not(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage")))]
     let _ = dialect;
     out.push_str(&format!(
         "#define {prefix}_DECODED_{} 1\n",
@@ -1966,7 +1966,7 @@ const CODING_AXES: [(&str, fn(&Coded) -> String); 32] = [
 /// (`render_axis_constants`). Through the prefix a library reaches every
 /// value by expansion alone, so it can evaluate them in `#if`, where glslang
 /// pastes no tokens.
-#[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+#[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
 fn render_axes_tuple(out: &mut String, prefix: &str, info: &registry::RepresentationInfo) {
     let id = info.id.key();
     let form = info.kind.form();
@@ -1998,7 +1998,7 @@ fn render_axes_tuple(out: &mut String, prefix: &str, info: &registry::Representa
 
 /// The leading axes of a tensor's axes tuple (`render_axes_tuple`), before
 /// its decode axes.
-#[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+#[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
 const TUPLE_AXES: [&str; 6] = ["ID", "FORM", "DTYPE", "LOGICAL_GROUP", "OPERANDS_NVFP4", "LAYOUT"];
 
 /// The axis values every native source defines (storage forms, dtypes, code
@@ -2013,7 +2013,7 @@ fn render_axis_constants(out: &mut String, dialect: Dialect) {
     render_axis_values::<registry::ScaleEncoding>(out);
     render_axis_values::<registry::GridSigns>(out);
     // The axes tuple's form, layout and dtype values (`render_axes_tuple`).
-    #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+    #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
     if matches!(dialect, Dialect::Vulkan(_)) {
         render_axis_values::<registry::RepresentationForm>(out);
         render_axis_values::<registry::Layout>(out);
@@ -2037,7 +2037,7 @@ fn render_axis_constants(out: &mut String, dialect: Dialect) {
             vec!["0"; names.len()].join(", ")
         ));
     }
-    #[cfg(not(any(not(target_os = "macos"), test, feature = "coverage")))]
+    #[cfg(not(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage")))]
     let _ = dialect;
 }
 

@@ -31,7 +31,7 @@ const EMPTY: &str = "#version 460\nlayout(local_size_x_id = 0, local_size_y_id =
 /// took (those measured took none a launch), beside the backend's own
 /// argument chunks, so what is planned at it still fits once the device's
 /// own cost is read.
-pub const UNMEASURED: GraphCost = GraphCost::Chunked { launch: 1 << 10, chunk: ARGUMENT_CHUNK_BYTES };
+pub use seismic_compiler::graph_cost::VULKAN_UNMEASURED as UNMEASURED;
 
 /// What graphs recorded on `device` hold, measured on its first call in
 /// the process and kept for the device after. The empty pipeline it is

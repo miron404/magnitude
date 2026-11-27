@@ -12,8 +12,7 @@ use crate::api::CallError;
 use crate::memory::DeviceStores;
 use crate::native::NativeQueue;
 use crate::resources::{AdmissionDomain, AdmittedResources, PersistentTable};
-use crate::telemetry::{self, hex, key_bool, key_str, key_u64, Timed};
-use opentelemetry::KeyValue;
+use crate::hex;
 use seismic_compiler::errors::{ExecutionError, InvocationError};
 use seismic_compiler::evaluation::AnalyticalEvaluationContext;
 use seismic_compiler::executable::{
@@ -30,7 +29,7 @@ use seismic_compiler::prepared::{
 };
 use seismic_compiler::target::CompilerRegistry;
 use seismic_compiler::{
-    prepare_analytically, OptimizationCompletion, PlanningBudget, PreparationBudget,
+    prepare_analytically, PlanningBudget, PreparationBudget,
 };
 use seismic_lang::checked::CheckedModule;
 use seismic_lang::entry::{CallSchema, ElementBindings, LogicalEntry, ParameterKind};
@@ -45,6 +44,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::time::Instant;
 
 pub(crate) type Service<T, E> = <E as NativeExecutor<T>>::Device;
 pub(crate) type Buffer<T, E> = <Service<T, E> as DeviceService<T>>::Buffer;
@@ -1089,25 +1089,7 @@ where
             return Ok(hit);
         }
     }
-    let attributes = vec![
-        key_str("seismic.module", hex(key.module.digest())),
-        key_str("seismic.entry", hex(key.entry.digest())),
-        key_str("seismic.backend", T::NAME.as_str()),
-        key_str(
-            "seismic.target.hardware",
-            opened
-                .device_description()
-                .compatibility_identity()
-                .hardware
-                .clone(),
-        ),
-        key_str(
-            "seismic.target.fingerprint",
-            hex(&opened.device_description().identity().fingerprint),
-        ),
-        key_str("seismic.policy", hex(&key.policy.0)),
-    ];
-    let mut span = Timed::start("seismic.prepare", attributes.clone());
+    let started = tracing::enabled!(tracing::Level::DEBUG).then(Instant::now);
     let mut preparation_budget = PreparationBudget::default();
     if let EvaluationMethod::Feedback(feedback) = &options.evaluation {
         preparation_budget.construction_wall_time = feedback.search_time;
@@ -1162,46 +1144,19 @@ where
     let (kernel, feedback_report) = evaluated.map_err(|_| {
         PrepareError::Preparation(seismic_compiler::errors::PreparationError::Expired)
     })??;
-    span.attribute(key_u64("seismic.variants", kernel.variants().len() as u64));
-    let planning_report = kernel.planning_report();
-    span.attribute(key_str(
-        "seismic.planning.optimization_completion",
-        match &planning_report.optimization {
-            OptimizationCompletion::Complete => "complete",
-            OptimizationCompletion::Limited(_) => "limited",
-        },
-    ));
-    if let OptimizationCompletion::Limited(limit) = &planning_report.optimization {
-        span.attribute(key_str(
-            "seismic.planning.optimization_limit",
-            format!("{limit:?}"),
-        ));
+    if let Some(started) = started {
+        tracing::debug!(
+            module = hex(key.module.digest()),
+            entry = hex(key.entry.digest()),
+            backend = T::NAME.as_str(),
+            fingerprint = hex(&opened.device_description().identity().fingerprint),
+            policy = hex(&key.policy.0),
+            variants = kernel.variants().len(),
+            planning = ?kernel.planning_report(),
+            elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+            "prepared kernel"
+        );
     }
-    span.attribute(key_u64(
-        "seismic.planning.solver_work_units",
-        planning_report.budget.solver_work_units,
-    ));
-    span.attribute(key_u64(
-        "seismic.planning.solver_elapsed_ms",
-        planning_report.budget.solver_elapsed_ms,
-    ));
-    span.attribute(key_u64(
-        "seismic.planning.solver_memory_bytes",
-        planning_report.budget.solver_memory_bytes,
-    ));
-    span.attribute(key_u64(
-        "seismic.planning.optimized_assignments",
-        planning_report.budget.optimized_assignments,
-    ));
-    span.attribute(key_u64(
-        "seismic.planning.executable_variants",
-        planning_report.budget.executable_variants,
-    ));
-    span.attribute(key_u64(
-        "seismic.planning.retained_metadata_bytes",
-        planning_report.budget.retained_metadata_bytes,
-    ));
-    telemetry::record_preparation(span.elapsed_ms(), &attributes);
     let prepared = Arc::new(Prepared {
         identity: NEXT_PREPARED.fetch_add(1, Ordering::Relaxed),
         device: opened.clone(),
@@ -1558,25 +1513,22 @@ impl<T: TargetFamily, E: NativeExecutor<T>> AdmittedCommand<T, E> {
     }
 }
 
-impl<T: TargetFamily, E: NativeExecutor<T>> Prepared<T, E> {
-    fn attributes(&self) -> Vec<KeyValue> {
-        vec![
-            key_str("seismic.entry", hex(self.kernel.entry().digest())),
-            key_str("seismic.backend", T::NAME.as_str()),
-        ]
-    }
-}
-
 impl<T: TargetFamily, E: NativeExecutor<T>> PreparedHandle<T, E> {
     pub(crate) fn call(self: &Arc<Self>, charges: &crate::memory::Charges, args: EncodedArgs) -> Result<DecodedResults, CallError>
     where
         T: 'static,
     {
-        let attributes = self.prepared.attributes();
-        let mut span = Timed::start("seismic.call", attributes.clone());
+        let started = tracing::enabled!(tracing::Level::TRACE).then(Instant::now);
         let (results, allocated_bytes) = workflow::native::call_one(self.clone(), charges, args)?;
-        span.attribute(key_bool("seismic.ok", true));
-        telemetry::record_call(span.elapsed_ms(), allocated_bytes, &attributes);
+        if let Some(started) = started {
+            tracing::trace!(
+                entry = hex(self.prepared.kernel.entry().digest()),
+                backend = T::NAME.as_str(),
+                allocated_bytes,
+                elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                "completed kernel call"
+            );
+        }
         Ok(results)
     }
 }

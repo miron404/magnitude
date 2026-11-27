@@ -44,7 +44,7 @@ pub(crate) enum Committed {
     #[cfg(target_os = "macos")]
     Metal(seismic_metal::DirectSubmission),
     Cuda(seismic_cuda::direct::DirectSubmission),
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     Vulkan(crate::native::vulkan::VulkanSubmission),
 }
 
@@ -61,7 +61,7 @@ impl DeviceCompletion for Committed {
             #[cfg(target_os = "macos")]
             Self::Metal(submission) => submission.completed(),
             Self::Cuda(submission) => submission.completed(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(submission) => submission.completed(),
         }
     }
@@ -72,7 +72,7 @@ impl DeviceCompletion for Committed {
             #[cfg(target_os = "macos")]
             Self::Metal(submission) => submission.finish(),
             Self::Cuda(submission) => submission.finish(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(submission) => submission.finish(),
         }
     }
@@ -86,7 +86,7 @@ impl Committed {
             #[cfg(target_os = "macos")]
             Self::Metal(submission) => submission.device_seconds(),
             Self::Cuda(submission) => submission.device_seconds(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(submission) => submission.device_seconds(),
         }
     }

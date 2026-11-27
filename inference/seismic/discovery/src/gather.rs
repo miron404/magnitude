@@ -49,7 +49,7 @@ pub(crate) struct Natives {
     #[cfg(target_os = "macos")]
     pub(crate) metal: Vec<seismic_metal::DeviceHandle>,
     /// Each Vulkan device's handle, by UUID.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     pub(crate) vulkan: Vec<([u8; 16], seismic_vulkan::DeviceHandle)>,
 }
 
@@ -79,8 +79,10 @@ pub(crate) fn gather(paths: &[PathBuf], store: &dyn ArtifactStore) -> Result<Gat
     };
     #[cfg(not(target_os = "macos"))]
     let _ = store;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     let mut natives = Natives::default();
+    #[cfg(all(not(feature = "vulkan"), not(target_os = "macos")))]
+    let natives = Natives::default();
     #[cfg(not(target_os = "macos"))]
     let metal = Vec::new();
 
@@ -94,7 +96,7 @@ pub(crate) fn gather(paths: &[PathBuf], store: &dyn ArtifactStore) -> Result<Gat
         })
         .collect();
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     let vulkan = {
         let described = seismic_vulkan::topology::describe(&mut diagnostics);
         natives.vulkan = described
@@ -111,8 +113,7 @@ pub(crate) fn gather(paths: &[PathBuf], store: &dyn ArtifactStore) -> Result<Gat
             })
             .collect()
     };
-    // Vulkan is not built on macOS (MoltenVK is not supported).
-    #[cfg(target_os = "macos")]
+    #[cfg(not(all(feature = "vulkan", not(target_os = "macos"))))]
     let vulkan = {
         diagnostics.push(seismic_topology::Diagnostic {
             source: seismic_topology::DiagnosticSource::Backend(

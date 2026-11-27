@@ -399,7 +399,7 @@ fn serve(arguments: &[String]) -> i32 {
             return Err(format!("usage: EXECUTABLE {PROBE_COMMAND} BACKEND DEVICE PROBE"));
         };
         match backend.as_str() {
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             "vulkan" => {
                 let device = seismic_vulkan::probe::open(device)?;
                 use std::io::Write;

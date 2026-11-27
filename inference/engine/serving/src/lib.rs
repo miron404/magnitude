@@ -12,26 +12,31 @@
     )
 )]
 
+#[cfg(feature = "extended-protocols")]
 pub mod anthropic;
 pub mod chat;
 pub mod engine;
 pub mod error;
 mod media;
 pub mod properties;
+#[cfg(feature = "extended-protocols")]
 pub mod responses;
 mod sampling;
 pub mod source;
-#[cfg(test)]
+#[cfg(all(test, feature = "extended-protocols"))]
 mod tests;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "extended-protocols")]
 use axum::Router;
+#[cfg(feature = "extended-protocols")]
 use axum::extract::DefaultBodyLimit;
 use axum::http::HeaderMap;
 use axum::response::Response;
+#[cfg(feature = "extended-protocols")]
 use axum::routing::{get, post};
 
 pub use error::{ApiError, ApiErrorBody, ErrorResponse, ModelUnavailable, ServingError};
@@ -62,6 +67,7 @@ impl Serving {
 }
 
 /// Every protocol route at its published path.
+#[cfg(feature = "extended-protocols")]
 pub fn router(serving: Serving) -> Router {
     Router::new()
         .route("/v1/chat/completions", post(chat::chat_completions))

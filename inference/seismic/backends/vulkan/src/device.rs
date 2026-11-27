@@ -249,7 +249,7 @@ impl Drop for Primary<'_> {
 }
 
 /// Bytes of one argument chunk.
-pub(crate) const ARGUMENT_CHUNK_BYTES: u64 = 256 << 10;
+pub(crate) use seismic_compiler::graph_cost::VULKAN_ARGUMENT_CHUNK_BYTES as ARGUMENT_CHUNK_BYTES;
 
 /// Maximum submissions held on the host behind a shut gate before new batches
 /// wait on `handover` for room. Large enough for an entire multi-layer model

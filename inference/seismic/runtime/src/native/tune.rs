@@ -952,7 +952,7 @@ fn most_bytes(class: &Observed) -> Option<f64> {
 fn apart(device: &DeviceInner) -> bool {
     match &device.kind {
         super::OpenedKind::Cuda(_) => true,
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         super::OpenedKind::Vulkan(_) => true,
         _ => false,
     }
@@ -7965,7 +7965,7 @@ pub fn implementation_digest(
         #[cfg(target_os = "macos")]
         crate::backends::OpenedKind::Metal(opened) => Some(super::metal_dialect(opened)),
         crate::backends::OpenedKind::Cuda(opened) => Some(super::cuda_dialect(opened)),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         crate::backends::OpenedKind::Vulkan(opened) => {
             Some(super::abi::Dialect::Vulkan(opened.features()))
         }
@@ -7984,7 +7984,7 @@ pub fn implementation_digest(
                 .as_bytes(),
         );
     }
-    Ok(crate::telemetry::hex(&digest.finalize()))
+    Ok(crate::hex(&digest.finalize()))
 }
 
 /// Digest of an entry's kernel on `backend` without an opened device: what a
@@ -8086,7 +8086,7 @@ pub fn kernel_digest(
         }
         // The lane count is a value the prefix states, not a feature: any
         // one renders the same source otherwise.
-        #[cfg(any(not(target_os = "macos"), test, feature = "coverage"))]
+        #[cfg(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage"))]
         BackendName::Vulkan => {
             digest.update(seismic_vulkan::formation::compiler().as_bytes());
             Some(super::abi::Dialect::Vulkan(
@@ -8106,7 +8106,7 @@ pub fn kernel_digest(
                 },
             ))
         }
-        #[cfg(not(any(not(target_os = "macos"), test, feature = "coverage")))]
+        #[cfg(not(any(all(feature = "vulkan", not(target_os = "macos")), test, feature = "coverage")))]
         BackendName::Vulkan => {
             return Err(declaration(
                 "Vulkan sources are not rendered on this host".into(),
@@ -8134,7 +8134,7 @@ pub fn kernel_digest(
             .as_bytes(),
         );
     }
-    Ok(crate::telemetry::hex(&digest.finalize()))
+    Ok(crate::hex(&digest.finalize()))
 }
 
 /// Digest only the parts of `implementation` that affect the formed default

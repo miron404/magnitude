@@ -21,6 +21,7 @@ sha2 = "0.10"
 self_cell = "1"
 
 [features]
+vulkan = ["seismic-runtime/vulkan"]
 # Offline formation coverage of native implementations (`seismic::coverage`).
 coverage = ["seismic-runtime/coverage"]
 # The recorded machines (`seismic::fixtures::recorded`), for other crates' tests.

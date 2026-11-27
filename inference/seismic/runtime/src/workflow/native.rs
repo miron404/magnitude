@@ -633,13 +633,11 @@ fn admit_reached_node<T: TargetFamily, E: NativeExecutor<T>>(
         .iter()
         .map(|requirement| (requirement.resource, requirement.clone()))
         .collect();
-    let mut span = Timed::start("seismic.workflow.reached-admit", Vec::new());
     let (mut staged, outputs) = stage_planned(
         &selected.executable,
         node,
         &requirements,
         physical,
-        &mut span,
         0,
     )
     .map_err(CallError::Execution)?;
@@ -1002,7 +1000,6 @@ fn stage_planned<T: TargetFamily, E: NativeExecutor<T>>(
     node: BoundNode<PlannedNode<T, E>>,
     requirements: &BTreeMap<ResourceId, crate::driver::workflow::ResourceRequirement>,
     physical: &BTreeMap<ResourceId, Arc<Allocation>>,
-    span: &mut Timed,
     allocated_bytes: u64,
 ) -> Result<(Staged, Vec<AdmittedOutput>), ExecutionError> {
     let PlannedNode {
@@ -1065,7 +1062,6 @@ fn stage_planned<T: TargetFamily, E: NativeExecutor<T>>(
         }
     }
     let outputs = close_admitted_outputs::<T, E>(&node.outputs, executable, physical)?;
-    span.attribute(key_u64("seismic.allocated_bytes", allocated_bytes));
     let staged = Staged {
         values,
         buffers,

@@ -7,6 +7,22 @@ pub mod capability;
 mod command;
 mod compile;
 pub mod direct;
+/// The CUDA backend's three vendor libraries share this build-time boundary.
+/// The local inference CLI leaves the proprietary driver feature disabled.
+/// The caller must trust the path and the library's initialization code.
+unsafe fn load_library(path: impl AsRef<std::ffi::OsStr>) -> Result<libloading::Library, String> {
+    #[cfg(feature = "nvidia-driver")]
+    {
+        // Callers require the documented CUDA driver, NVRTC or NVML ABI.
+        unsafe { libloading::Library::new(path) }.map_err(|error| error.to_string())
+    }
+    #[cfg(not(feature = "nvidia-driver"))]
+    {
+        let _ = path;
+        Err("this build has no NVIDIA driver support".into())
+    }
+}
+
 mod driver;
 mod enqueue;
 mod executor;

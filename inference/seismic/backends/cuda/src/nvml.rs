@@ -93,7 +93,7 @@ impl Nvml {
         // NVML symbols have the documented C ABI; the library is kept with
         // its function pointers for the life of the process.
         NVML.get_or_init(|| unsafe {
-            let library = Library::new("libnvidia-ml.so.1").ok()?;
+            let library = crate::load_library("libnvidia-ml.so.1").ok()?;
             let init = *library
                 .get::<unsafe extern "C" fn() -> Return>(b"nvmlInit_v2\0")
                 .ok()?;

@@ -59,7 +59,7 @@ pub mod trace;
 pub mod transfer;
 pub mod tune;
 mod validation;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(feature = "vulkan", not(target_os = "macos")))]
 pub(crate) mod vulkan;
 
 use crate::api::device::DeviceInner;
@@ -205,11 +205,11 @@ pub(crate) struct NativeState {
     cuda_replays: cuda::CudaReplays,
     /// Recorded Vulkan graphs of sealed-plan submissions (Vulkan devices
     /// only).
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     vulkan_replays: vulkan::VulkanReplays,
     /// Side-queue transfer queue for `submit_fill_copies` on Vulkan devices
     /// with `side_family`.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     vulkan_fill_queue: Mutex<Option<Arc<vulkan::VulkanFillQueue>>>,
     /// Schedules of sealed-plan submissions (Metal devices only).
     #[cfg(target_os = "macos")]
@@ -253,7 +253,7 @@ impl NativeState {
     /// recording, and is not counted.
     pub(crate) fn graph_replays(&self) -> graph_replays::GraphReplays {
         let counts = self.cuda_replays.counts();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         let counts = counts.plus(self.vulkan_replays.counts());
         counts
     }
@@ -262,7 +262,7 @@ impl NativeState {
     /// ([`Self::graph_replays`]).
     pub(crate) fn plan_graph_replays(&self, plan: u64) -> graph_replays::GraphReplays {
         let counts = self.cuda_replays.plan_counts(plan);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         let counts = counts.plus(self.vulkan_replays.plan_counts(plan));
         counts
     }
@@ -277,7 +277,7 @@ impl NativeState {
     pub(crate) fn register_plan_key(&self, backend: BackendName, plan: u64) {
         match backend {
             BackendName::Cuda => self.cuda_replays.register_plan(plan),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             BackendName::Vulkan => self.vulkan_replays.register_plan(plan),
             _ => {}
         }
@@ -287,7 +287,7 @@ impl NativeState {
     pub(crate) fn unregister_plan_key(&self, backend: BackendName, plan: u64) {
         match backend {
             BackendName::Cuda => self.cuda_replays.unregister_plan(plan),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             BackendName::Vulkan => self.vulkan_replays.unregister_plan(plan),
             _ => {}
         }
@@ -297,7 +297,7 @@ impl NativeState {
     /// budget as a hold of it shrank ([`graph_replays::Replays::fit_to`]).
     fn fit_graphs(&self, budget: GraphCensus) {
         self.cuda_replays.fit_to(budget);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         self.vulkan_replays.fit_to(budget);
         #[cfg(target_os = "macos")]
         self.metal_schedules.fit_to(metal_schedule_budget(budget));
@@ -308,7 +308,7 @@ impl NativeState {
     fn clear_unheld_graphs(&self) {
         let unheld = || self.graph_budget.lock().expect("graph budget lock is never poisoned").holds == 0;
         self.cuda_replays.clear_unheld(unheld);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         self.vulkan_replays.clear_unheld(unheld);
         #[cfg(target_os = "macos")]
         self.metal_schedules.clear_unheld(unheld);
@@ -743,7 +743,7 @@ enum NativeRoute {
         opened: Arc<CudaOpened>,
         launches: Launches<seismic_cuda::direct::DirectModule>,
     },
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     Vulkan {
         opened: Arc<crate::backends::VulkanOpened>,
         launches: Launches<seismic_vulkan::formation::DirectModule>,
@@ -1024,7 +1024,7 @@ fn formed_launches(
 
 /// The geometry a pipeline fixes for one launch (Vulkan's specialization
 /// constants): its threads per group and group-shared bytes.
-#[cfg(any(test, feature = "coverage", not(target_os = "macos")))]
+#[cfg(any(test, feature = "coverage", all(feature = "vulkan", not(target_os = "macos"))))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PipelineGeometry {
     threads: [u64; 3],
@@ -1037,7 +1037,7 @@ struct PipelineGeometry {
 /// checker's Vulkan rule), so they are known at preparation. A formed launch
 /// with no thread on an axis is a declaration that cannot run the work it
 /// is formed for: refused.
-#[cfg(any(test, feature = "coverage", not(target_os = "macos")))]
+#[cfg(any(test, feature = "coverage", all(feature = "vulkan", not(target_os = "macos"))))]
 fn pipeline_geometry(
     name: &str,
     implementation: &NativeImplementation,
@@ -1081,7 +1081,7 @@ fn pipeline_geometry(
 /// workgroup size in the pipeline's specialization. A launch not formed has
 /// none. Preparation checks these against its device
 /// ([`vulkan_device_entries`]); coverage forms them as they are.
-#[cfg(any(test, feature = "coverage", not(target_os = "macos")))]
+#[cfg(any(test, feature = "coverage", all(feature = "vulkan", not(target_os = "macos"))))]
 fn vulkan_entries(
     name: &str,
     implementation: &NativeImplementation,
@@ -1119,7 +1119,7 @@ fn vulkan_entries(
 /// The entry of every formed launch of a Vulkan implementation
 /// ([`vulkan_entries`]), its geometry checked against the device. Every
 /// pipeline is formed, and checked, at preparation.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(feature = "vulkan", not(target_os = "macos")))]
 fn vulkan_device_entries(
     opened: &crate::backends::VulkanOpened,
     name: &str,
@@ -1762,7 +1762,7 @@ fn rendered_programs(
             Ok(programs(metal_dialect(opened), asset(BackendName::Metal)?))
         }
         OpenedKind::Cuda(opened) => Ok(programs(cuda_dialect(opened), asset(BackendName::Cuda)?)),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         OpenedKind::Vulkan(opened) => {
             let entries = vulkan_device_entries(
                 opened,
@@ -1896,7 +1896,7 @@ pub(crate) fn backend_name(kind: &OpenedKind) -> BackendName {
         #[cfg(target_os = "macos")]
         OpenedKind::Metal(_) => BackendName::Metal,
         OpenedKind::Cuda(_) => BackendName::Cuda,
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         OpenedKind::Vulkan(_) => BackendName::Vulkan,
     }
 }
@@ -1913,7 +1913,7 @@ impl NativePrepared {
             #[cfg(target_os = "macos")]
             NativeRoute::Metal { launches, .. } => launches.programs::<seismic_metal::toolchain::MetalToolchain>(),
             NativeRoute::Cuda { launches, .. } => launches.programs::<seismic_cuda::toolchain::CudaToolchain>(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             NativeRoute::Vulkan { launches, .. } => launches.programs::<seismic_vulkan::toolchain::VulkanToolchain>(),
         }
     }
@@ -2256,7 +2256,7 @@ impl NativePrepared {
                         toolchain,
                     )
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
                 OpenedKind::Vulkan(opened) => {
                     let (sources, requests) = rendered()?;
                     let former = device.programs.vulkan();
@@ -2284,7 +2284,7 @@ impl NativePrepared {
             let artifact = NativeArtifactIdentity(format!(
                 "{};{name};{bindings_text};{specialization:?};{};{toolchain}",
                 backend.as_str(),
-                crate::telemetry::hex(&digest.finalize())
+                crate::hex(&digest.finalize())
             ));
             Ok((route, artifact))
         };
@@ -2760,7 +2760,7 @@ impl NativePrepared {
                 }
                 // The workgroup size and group memory are the pipeline's,
                 // checked at preparation; only the grid varies per call.
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
                 NativeRoute::Vulkan { opened, .. } => {
                     let available = opened.service().info().limits.max_group_count;
                     if let Some(axis) = (0..3).find(|axis| groups[*axis] > available[*axis]) {
@@ -3921,7 +3921,7 @@ pub fn submit_fill_copies(
         OpenedKind::Metal(_) => Err(EncodeFailure::uncommitted(refused(
             "fill DMA copies are not supported on Metal".into(),
         ))),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         OpenedKind::Vulkan(opened) => vulkan::encode_fill_copies(
             opened.service(),
             &device.native.vulkan_fill_queue,
@@ -4238,7 +4238,7 @@ fn encode(first: &NativePrepared, work: &Encoding<'_, impl DispatchList>) -> Res
             first.public_device.native.graph_budget(),
             work,
         ),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         NativeRoute::Vulkan { opened, .. } => vulkan::encode(
             opened.service(),
             &first.public_device.native.vulkan_replays,

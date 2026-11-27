@@ -201,7 +201,7 @@ fn encode(device: &Arc<DeviceInner>, after: &[Arc<dyn DeviceCompletion>], steps:
         OpenedKind::Cuda(opened) => super::cuda::encode_moves(opened.service(), after, steps, |allocation, offset| {
             device.allocation_address(allocation, offset)
         }),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         OpenedKind::Vulkan(opened) => super::vulkan::encode_moves(opened.service(), device.device_id(), after, steps),
         #[cfg(target_os = "macos")]
         OpenedKind::Metal(_) => unreachable!("Metal's moves run on the host"),

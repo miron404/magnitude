@@ -49,9 +49,9 @@ type MetalBoundWorkflow = driver::BoundWorkflowGraph<seismic_metal::Metal, Metal
 #[cfg(target_os = "macos")]
 type MetalAdmittedRun = crate::execution::AdmittedRun<seismic_metal::Metal, MetalExecutor>;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(feature = "vulkan", not(target_os = "macos")))]
 pub(crate) mod vulkan;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(feature = "vulkan", not(target_os = "macos")))]
 pub(crate) use vulkan::{VulkanOpened, vulkan_address, vulkan_buffer, vulkan_transfer_end};
 
 type CudaExecutor = seismic_cuda::Executor;
@@ -69,7 +69,7 @@ pub(crate) enum OpenedKind {
     Metal(Arc<MetalOpened>),
     Cuda(Arc<CudaOpened>),
     /// Native-only: no planned route (Vulkan backend spec §9).
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     Vulkan(Arc<VulkanOpened>),
 }
 
@@ -245,10 +245,7 @@ pub fn unmeasured_graph_cost(backend: seismic_lang::registry::BackendName) -> Gr
     use seismic_lang::registry::BackendName;
     match backend {
         BackendName::Cuda => seismic_cuda::UNMEASURED_GRAPH_COST,
-        #[cfg(not(target_os = "macos"))]
-        BackendName::Vulkan => seismic_vulkan::UNMEASURED_GRAPH_COST,
-        #[cfg(target_os = "macos")]
-        BackendName::Vulkan => unreachable!("no Vulkan executor is discovered on macOS"),
+        BackendName::Vulkan => seismic_compiler::graph_cost::VULKAN_UNMEASURED,
         BackendName::Cpu | BackendName::Metal => GraphCost::None,
     }
 }
@@ -263,9 +260,6 @@ pub(crate) fn open(
 ) -> Result<Arc<DeviceInner>, OpenError> {
     let selector = info.selector();
     let store = options.artifacts.clone().unwrap_or_else(crate::artifacts::ProgramStore::user);
-    // Probe answers are the machine's, whatever store the opener names for
-    // programs (`crate::artifacts`).
-    let probes = crate::artifacts::ProgramStore::user();
     // The CPU records no graphs, and a Metal schedule is host data: only
     // CUDA's and Vulkan's graphs hold device memory, measured on opening
     // unless the opener has it.
@@ -358,10 +352,11 @@ pub(crate) fn open(
             )));
             (kind, DevicePrograms::Cuda { cuda, cuda_ptx })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         ExecutorSelector::Vulkan { uuid } => {
             // What the measurement job stored of its probes, keyed by the
             // executor's identity, in the user's store.
+            let probes = crate::artifacts::ProgramStore::user();
             let identity = topology.executor_identity(info.id()).expect("the executor is of its topology");
             let probed = crate::probes::stored(&*probes, &identity, seismic_vulkan::probe::REVISION);
             let opened = VulkanOpened::open(uuid, &info, memory.clone(), &probed)?;
@@ -377,8 +372,13 @@ pub(crate) fn open(
         // reports no executor of a backend the build lacks.
         #[cfg(not(target_os = "macos"))]
         ExecutorSelector::Metal { .. } => unreachable!("this build discovers no Metal executor"),
-        #[cfg(target_os = "macos")]
-        ExecutorSelector::Vulkan { .. } => unreachable!("this build discovers no Vulkan executor"),
+        #[cfg(not(all(feature = "vulkan", not(target_os = "macos"))))]
+        selector @ ExecutorSelector::Vulkan { .. } => {
+            return Err(OpenError::Unavailable {
+                selector,
+                reason: "this build has no Vulkan runtime".into(),
+            });
+        }
     };
     let properties = match &kind {
         OpenedKind::Cpu(opened) => seismic_lang::device::DeviceProperties::Cpu(*opened.executor().properties()),
@@ -389,7 +389,7 @@ pub(crate) fn open(
         OpenedKind::Cuda(opened) => {
             seismic_lang::device::DeviceProperties::Cuda(opened.device_description().device_info().properties)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
         OpenedKind::Vulkan(opened) => seismic_lang::device::DeviceProperties::Vulkan(*opened.service().properties()),
     };
     static NEXT_DEVICE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -461,7 +461,7 @@ pub(crate) enum DevicePrograms {
         cuda: DeviceFormer<seismic_cuda::toolchain::CudaToolchain>,
         cuda_ptx: DeviceFormer<seismic_cuda::toolchain::CudaPtxToolchain>,
     },
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     Vulkan {
         vulkan: DeviceFormer<seismic_vulkan::toolchain::VulkanToolchain>,
     },
@@ -480,7 +480,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.staff(workers),
             Self::Cuda { cuda, .. } => cuda.staff(workers),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan { vulkan } => vulkan.staff(workers),
         }
     }
@@ -493,7 +493,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.workers(),
             Self::Cuda { cuda, .. } => cuda.workers(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan { vulkan } => vulkan.workers(),
         }
     }
@@ -508,7 +508,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => Some(metal.toolchain().identity()),
             Self::Cuda { cuda, .. } => Some(cuda.toolchain().identity()),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan { vulkan } => Some(vulkan.toolchain().identity()),
         }
     }
@@ -521,7 +521,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.programs_formed(),
             Self::Cuda { cuda, cuda_ptx } => [cuda.programs_formed(), cuda_ptx.programs_formed()].into_iter().sum(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan { vulkan } => vulkan.programs_formed(),
         }
     }
@@ -540,7 +540,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => keyed(&|source| metal.keyed(source)),
             Self::Cuda { cuda, .. } => keyed(&|source| cuda.keyed(source)),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan { vulkan } => keyed(&|source| vulkan.keyed(source)),
         }
     }
@@ -557,7 +557,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.class(sources),
             Self::Cuda { cuda, .. } => cuda.class(sources),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan { vulkan } => vulkan.class(sources),
         }
     }
@@ -570,7 +570,7 @@ impl DevicePrograms {
             #[cfg(target_os = "macos")]
             Self::Metal { metal } => metal.compiled(),
             Self::Cuda { cuda, .. } => cuda.compiled(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan { vulkan } => vulkan.compiled(),
         }
     }
@@ -600,7 +600,7 @@ impl DevicePrograms {
         cuda
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     pub(crate) fn vulkan(&self) -> &ProgramFormer<seismic_vulkan::toolchain::VulkanToolchain> {
         let Self::Vulkan { vulkan } = self else {
             unreachable!("a Vulkan device forms Vulkan programs");
@@ -707,7 +707,7 @@ impl OpenedKind {
             Self::Cuda(device) => {
                 WorkflowDraftKind::Cuda(driver::WorkflowGraphDraft::new(device.clone(), charges.clone()))
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(_) => {
                 return Err(WorkflowError::PlannedRouteUnavailable {
                     backend: seismic_lang::registry::BackendName::Vulkan,
@@ -722,7 +722,7 @@ impl OpenedKind {
             #[cfg(target_os = "macos")]
             Self::Metal(device) => driver::opened_capability_summaries(device),
             Self::Cuda(device) => driver::opened_capability_summaries(device),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(_) => Vec::new(),
         }
     }
@@ -733,7 +733,7 @@ impl OpenedKind {
             #[cfg(target_os = "macos")]
             Self::Metal(device) => device.identity(),
             Self::Cuda(device) => device.identity(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(device) => device.identity(),
         }
     }
@@ -779,7 +779,7 @@ impl OpenedKind {
                 )
             }
             // A driver update changes the key (§7.5).
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(device) => device.service().info().tuning_identity(),
         }
     }
@@ -821,7 +821,7 @@ impl OpenedKind {
                         .contains(&representation)
             }
             // Direct native kernels own raw storage, as on Metal.
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(_) => {
                 let _ = seismic_lang::registry::representation_info(representation);
                 true
@@ -845,7 +845,7 @@ impl OpenedKind {
             #[cfg(target_os = "macos")]
             Self::Metal(device) => device.allocate_contract(charge, bytes, alignment, access),
             Self::Cuda(device) => device.allocate_contract(charge, bytes, alignment, access),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(device) => device.allocate_contract(charge, bytes, alignment, access),
         }
     }
@@ -876,7 +876,7 @@ impl OpenedKind {
             Self::Cuda(device) => {
                 device.allocate_block(kind, bytes, access.clone(), |service| service.allocate_block(kind, bytes, entry, fill))
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(device) => device.allocate_block(kind, bytes, entry, access.clone(), fill),
         };
         allocate_across_kinds(kinds, allocate)
@@ -948,7 +948,7 @@ impl OpenedKind {
             Self::Cuda(_) => {
                 driver::typed_buffer::<seismic_cuda::Cuda, CudaExecutor>(allocation).pointer() + offset
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(_) => vulkan_address(allocation, offset),
         }
     }
@@ -993,7 +993,7 @@ impl OpenedKind {
                 options,
             )
             .map(PreparedKind::Cuda),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(_) => Err(planned_route_unavailable()),
         }
     }
@@ -1046,7 +1046,7 @@ impl OpenedKind {
                 options,
             )
             .map(|(campaign, kernel)| (FeedbackKind::Cuda(campaign), PreparedKind::Cuda(kernel))),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             Self::Vulkan(_) => Err(planned_route_unavailable()),
         }
     }
@@ -1054,7 +1054,7 @@ impl OpenedKind {
 
 /// The typed preparation-time refusal of planned operations on a
 /// native-only backend (§9.2).
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(feature = "vulkan", not(target_os = "macos")))]
 fn planned_route_unavailable() -> crate::api::kernel::PrepareError {
     crate::api::kernel::PrepareError::Preparation(
         seismic_compiler::errors::PreparationError::PlannedRouteUnavailable {

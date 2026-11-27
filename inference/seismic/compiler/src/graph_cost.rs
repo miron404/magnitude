@@ -390,3 +390,12 @@ mod tests {
         assert_eq!(cost.bytes(census(1, 1, 1024, 1024)), None);
     }
 }
+
+/// Size of one argument chunk held by a Vulkan graph.
+pub const VULKAN_ARGUMENT_CHUNK_BYTES: u64 = 256 << 10;
+
+/// Vulkan graph cost bound before the driver measures command memory.
+pub const VULKAN_UNMEASURED: GraphCost = GraphCost::Chunked {
+    launch: 1 << 10,
+    chunk: VULKAN_ARGUMENT_CHUNK_BYTES,
+};

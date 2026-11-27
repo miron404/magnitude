@@ -21,17 +21,17 @@ seismic-native-cpu.workspace = true
 seismic-cuda.workspace = true
 # Offline formation coverage forms Vulkan sources on every host.
 seismic-vulkan = { workspace = true, optional = true }
-opentelemetry = "0.33.0"
 serde.workspace = true
 postcard.workspace = true
 sha2 = "=0.11.0"
 # The artifact store's failures (writes, and stored artifacts damaged or
-# declined), as events the embedder's subscriber carries to its telemetry.
+# declined), reported as diagnostic events.
 tracing.workspace = true
 
 [features]
 # The offline formation coverage suite (`native::coverage`).
 coverage = ["dep:seismic-vulkan"]
+vulkan = ["dep:seismic-vulkan", "seismic-discovery/vulkan"]
 
 [dev-dependencies]
 # Fixture native sources (`seismic_lang::native_source::check_fixture`).
@@ -46,10 +46,6 @@ flate2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-# Vulkan is built on Linux and Windows only.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-seismic-vulkan.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # `Win32_UI_Shell` and `Win32_System_Com`: the user's program store's

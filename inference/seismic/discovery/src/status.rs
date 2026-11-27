@@ -223,7 +223,7 @@ fn attributed(device: &[(u64, u64)], heaps: &[usize], before: u64, grant: u64) -
 
 /// The heap budgets of the Vulkan device `uuid`, read from the handle
 /// discovery found it by.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(feature = "vulkan", not(target_os = "macos")))]
 fn vulkan_budgets(uuid: [u8; 16], natives: &Natives) -> Result<Vec<(u64, u64)>, ObservationError> {
     let (_, handle) = natives
         .vulkan
@@ -239,8 +239,8 @@ fn vulkan_budgets(uuid: [u8; 16], natives: &Natives) -> Result<Vec<(u64, u64)>, 
         .collect())
 }
 
-/// Vulkan is not built on macOS, so no topology there holds a Vulkan grant.
-#[cfg(target_os = "macos")]
+/// A build without Vulkan discovers no Vulkan grant.
+#[cfg(not(all(feature = "vulkan", not(target_os = "macos"))))]
 fn vulkan_budgets(
     _uuid: [u8; 16],
     _natives: &Natives,

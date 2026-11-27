@@ -131,10 +131,10 @@ fn open(directory: &Path, library: &str) -> Result<(PathBuf, Library), Toolchain
     }
     // Both libraries are NVIDIA's documented redistributable C ABI.
     let loaded =
-        unsafe { Library::new(&path) }.map_err(|error| ToolchainUnavailable::Unusable {
+        unsafe { crate::load_library(&path) }.map_err(|reason| ToolchainUnavailable::Unusable {
             library: library.to_owned(),
             path: path.clone(),
-            reason: error.to_string(),
+            reason,
         })?;
     Ok((path, loaded))
 }

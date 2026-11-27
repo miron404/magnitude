@@ -106,7 +106,7 @@ enum TransferKind {
     /// `done` is the last batch's value.
     Cpu { done: AtomicU64 },
     Cuda(seismic_cuda::transfer::TransferQueue),
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     Vulkan(Arc<seismic_vulkan::transfer::TransferQueue>),
 }
 
@@ -125,7 +125,7 @@ impl Queue {
         match &self.kind {
             TransferKind::Cpu { done } => Ok(done.load(Ordering::Acquire) >= value),
             TransferKind::Cuda(queue) => queue.completed(value as u32),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             TransferKind::Vulkan(queue) => queue.reached(value),
         }
     }
@@ -136,7 +136,7 @@ impl Queue {
         match &self.kind {
             TransferKind::Cpu { .. } => self.completed(value),
             TransferKind::Cuda(queue) => queue.wait(value as u32, timeout),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             TransferKind::Vulkan(queue) => queue.wait(value, timeout),
         }
     }
@@ -184,7 +184,7 @@ pub struct TransferSyncId {
 enum TransferSyncHandle {
     Cpu,
     Cuda(Option<Arc<seismic_cuda::Event>>),
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     Vulkan(Arc<seismic_vulkan::transfer::TransferQueue>),
 }
 
@@ -227,7 +227,7 @@ impl TransferSync {
         match (&device.kind, &self.handle) {
             (OpenedKind::Cpu(_), TransferSyncHandle::Cpu) => Ok(()),
             (OpenedKind::Cuda(_), TransferSyncHandle::Cuda(Some(_))) => Ok(()),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             (OpenedKind::Vulkan(_), TransferSyncHandle::Vulkan(_)) => Ok(()),
             _ => Err(ExecutionError::SubmissionFailed(format!(
                 "transfer sync {:?} is not supported on backend {:?}",
@@ -256,7 +256,7 @@ impl TransferSync {
     /// when this batch completes (allocation-free fast path; `owner` retains
     /// the `TransferQueue` alive inside `DirectBatch`/`Retired` until the
     /// waiting submission retires on the GPU).
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     pub(super) fn vulkan_wait(
         &self,
     ) -> Option<(seismic_vulkan::vk::Semaphore, u64, Arc<dyn std::any::Any + Send + Sync>)> {
@@ -270,7 +270,7 @@ impl TransferSync {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
     pub(super) fn from_vulkan_queue(
         device_id: u64,
         producer_queue_id: u64,
@@ -314,7 +314,7 @@ impl TransferInner {
             ),
             #[cfg(target_os = "macos")]
             OpenedKind::Metal(_) => return Err(TransferError::InPlace),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             OpenedKind::Vulkan(opened) => TransferKind::Vulkan(Arc::new(
                 seismic_vulkan::transfer::TransferQueue::new(opened.service()).map_err(TransferError::Execution)?,
             )),
@@ -474,7 +474,7 @@ impl TransferInner {
                 };
                 TransferSyncHandle::Cuda(cuda_event)
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(feature = "vulkan", not(target_os = "macos")))]
             TransferKind::Vulkan(queue) => {
                 use crate::backends::vulkan_transfer_end;
                 let items = items

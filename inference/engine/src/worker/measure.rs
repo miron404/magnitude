@@ -498,6 +498,16 @@ impl InProcessJobs {
         PointRequests::new(&self.request.kernels).outstanding(&self.topology, &self.executor, &self.request.storage, &records, costs)
     }
 
+    /// Run successive jobs while the caller needs measurements and requests
+    /// remain outstanding. Each job must record progress or report why it stopped.
+    pub(crate) fn settle(&mut self, mut needed: impl FnMut() -> bool) -> Result<(), JobsStopped> {
+        let mut outstanding = self.outstanding().map_err(JobsStopped::Requests)?;
+        while !outstanding.is_empty() && needed() {
+            outstanding = self.run()?.outstanding;
+        }
+        Ok(())
+    }
+
     /// Run a job to its end, releasing what it held: what it left
     /// outstanding, or that it measured nothing.
     pub fn run(&mut self) -> Result<JobRun, JobsStopped> {

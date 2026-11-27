@@ -3,7 +3,7 @@
 //! planning) or a load (a numerical worker, in-process or in a worker
 //! process) → `ReadyEngine`.
 
-use crate::error::{ArtifactError, LoadError, ResolveError, UnsupportedModel};
+use crate::error::{ArtifactError, LoadError, PreviewError, ResolveError, UnsupportedModel};
 use crate::host::HostArtifacts;
 use crate::options::{ExecutionManifest, InputModalities, ModelPolicy, PackageOptions, ReadyInfo};
 use crate::execution::{request_load_points, LoadAttempt};
@@ -242,12 +242,16 @@ pub fn in_process_priced<T>(
                     return Ok(());
                 };
                 manifest.request_prices(&catalog).map_err(internal)?;
-                match jobs.run() {
-                    Ok(_) | Err(JobsStopped::Stalled { .. }) => Ok(()),
-                    Err(stopped) => {
-                        Err(internal(format!("the plan's prices are pending, and {stopped}")))
-                    }
-                }
+                // One job can store individual points without completing any
+                // of the requests reported by preview. Keep measuring while
+                // the plan still needs them and the jobs are making progress.
+                jobs.settle(|| {
+                    matches!(
+                        manifest.preview(&catalog),
+                        Err(PreviewError::PricesPending { .. })
+                    )
+                })
+                .map_err(|stopped| internal(format!("the plan's prices are pending, and {stopped}")))
             })())
         },
         || std::future::ready(Ok(())),
@@ -291,16 +295,12 @@ pub fn settle_load_measurements(manifest: &ExecutionManifest) -> Result<(), Load
     let mut jobs = InProcessJobs::of_load(&catalog, paths, manifest)
         .map_err(internal)?
         .expect("a load with a kernel cache has jobs");
-    let mut left = jobs.outstanding().map_err(internal)?;
-    while !left.is_empty() {
-        match jobs.run() {
-            Ok(run) => left = run.outstanding,
-            Err(stopped @ JobsStopped::Stalled { .. }) => {
-                tracing::warn!("in-process measurements stalled: {stopped}");
-                break;
-            }
-            Err(stopped) => return Err(internal(stopped.to_string())),
+    match jobs.settle(|| true) {
+        Ok(()) => {}
+        Err(stopped @ JobsStopped::Stalled { .. }) => {
+            tracing::warn!("in-process measurements stalled: {stopped}");
         }
+        Err(stopped) => return Err(internal(stopped.to_string())),
     }
     Ok(())
 }

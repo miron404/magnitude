@@ -63,6 +63,16 @@ pub fn gguf_templates(
             },
         );
     }
+    if variants.is_empty() && ollama_gemma4(tokenizer) {
+        variants.insert(
+            "default".into(),
+            TemplateVariant {
+                name: "default".into(),
+                source: include_str!("../../templates/tests/assets/gemma-4-12B-it.jinja").into(),
+                provenance: "bundled Gemma 4 instruction template".into(),
+            },
+        );
+    }
     // Only the pieces the special-token IDs name are read, in one pass.
     let key = "tokenizer.ggml.tokens";
     let pieces = match tokenizer.value(key) {
@@ -93,6 +103,19 @@ pub fn gguf_templates(
     }
     TemplateBundle::new(variants.into_values().collect(), "default".into(), tokens)
 }
+
+fn ollama_gemma4(tokenizer: &TokenizerPayload) -> bool {
+    tokenizer.value("tokenizer.ggml.model").and_then(GgufValue::string) == Some("llama")
+        && tokenizer.value("tokenizer.ggml.pre").and_then(GgufValue::string) == Some("gemma4")
+}
+
+// Ollama records these options even when disabled. An active flag still
+// requires execution support.
+const OLLAMA_GEMMA4_DISABLED_FLAGS: &[&str] = &[
+    "tokenizer.ggml.add_mask_token",
+    "tokenizer.ggml.add_padding_token",
+    "tokenizer.ggml.add_unknown_token",
+];
 
 /// Whether a container's tokenizer begins every sequence with its BOS.
 #[derive(Clone, Copy)]
@@ -206,7 +229,7 @@ impl Profile {
             // SentencePiece-style BPE: spaces become U+2581 and merges run over
             // the whole normalized text. llama.cpp inserts the BOS even when
             // the container declares none.
-            ("gemma4", None) => Self {
+            ("gemma4", None) | ("llama", Some("gemma4")) => Self {
                 normalization: Normalization::Metaspace,
                 splits: &[],
                 encoding: PieceEncoding::MetaspaceByteFallback,
@@ -341,10 +364,14 @@ pub fn gguf_tokenizer_vocabulary(payload: &TokenizerPayload) -> Result<usize, To
 /// Every unknown key, an unsupported profile and every flag the engine does
 /// not implement are reported together.
 fn tokenizer_header(payload: &TokenizerPayload) -> Result<(Profile, usize), TokenizerError> {
+    let ollama = ollama_gemma4(payload);
     let mut unsupported = payload
         .metadata
         .iter()
-        .filter(|entry| !is_interpreted_key(entry.name.as_str()))
+        .filter(|entry| {
+            let key = entry.name.as_str();
+            !(is_interpreted_key(key) || (ollama && OLLAMA_GEMMA4_DISABLED_FLAGS.contains(&key)))
+        })
         .map(|entry| UnsupportedReason::UnrecognizedMetadata {
             key: entry.name.clone(),
         })
@@ -360,6 +387,13 @@ fn tokenizer_header(payload: &TokenizerPayload) -> Result<(Profile, usize), Toke
         text("tokenizer.ggml.model")?.ok_or("missing tokenizer.ggml.model")?,
         text("tokenizer.ggml.pre")?,
     );
+    if ollama {
+        for &key in OLLAMA_GEMMA4_DISABLED_FLAGS {
+            if flag(payload, key)? == Some(true) {
+                unsupported.push(UnsupportedReason::UnrecognizedMetadata { key: key.into() });
+            }
+        }
+    }
     for key in [
         "tokenizer.ggml.add_eos_token",
         "tokenizer.ggml.add_space_prefix",
@@ -433,16 +467,21 @@ pub fn gguf_byte_bpe(
 ) -> Result<BpeConfig, TokenizerError> {
     let (profile, _) = tokenizer_header(payload)?;
     let pieces = strings(payload, "tokenizer.ggml.tokens")?;
+    let ollama = ollama_gemma4(payload);
     let kinds = match payload.value("tokenizer.ggml.token_type") {
         Some(GgufValue::Array(values)) => elements(values)?
             .iter()
-            .map(|v| {
+            .zip(&pieces)
+            .map(|(v, piece)| {
                 let kind = match v {
                     Element::Unsigned(n) => n,
                     Element::Signed(n) => u64::try_from(n).map_err(|_| "invalid piece kind")?,
                     _ => return Err("invalid piece kind"),
                 };
                 Ok(match kind {
+                    1 if ollama && super::tokenizer::fallback_byte(piece).is_some() => {
+                        PieceKind::Byte
+                    }
                     1 => PieceKind::Normal,
                     2 => PieceKind::Unknown,
                     3 => PieceKind::Control,

@@ -1,7 +1,23 @@
 //! Numerical generation options for a prepared chat request, bounded by the
 //! loaded model.
 use super::{ByteBpeTokenizer, ChatError, GenerationControls, PreparedChat};
+use crate::request::SamplingControls;
 use magnitude_generation::{Method, MethodChoice, Options, Sampling, Shaping};
+
+impl SamplingControls {
+    pub fn shaping(self) -> Result<Shaping, &'static str> {
+        Shaping {
+            temperature: self.temperature,
+            top_p: self.top_p,
+            top_k: self.top_k,
+            min_p: self.min_p,
+            repetition_penalty: self.repetition_penalty,
+            presence_penalty: self.presence_penalty,
+            frequency_penalty: self.frequency_penalty,
+        }
+        .validate()
+    }
+}
 
 /// Host-selected generation method policy. The concrete proposal width is
 /// resolved per request because the qualified defaults differ for greedy and
@@ -110,17 +126,7 @@ pub fn generation_options(
     let invalid = |message: &str| ChatError::InvalidRequest(message.into());
     let sampling = &controls.sampling;
     let greedy = sampling.temperature == 0.0;
-    let shaping = Shaping {
-        temperature: sampling.temperature,
-        top_p: sampling.top_p,
-        top_k: sampling.top_k,
-        min_p: sampling.min_p,
-        repetition_penalty: sampling.repetition_penalty,
-        presence_penalty: sampling.presence_penalty,
-        frequency_penalty: sampling.frequency_penalty,
-    }
-    .validate()
-    .map_err(invalid)?;
+    let shaping = sampling.shaping().map_err(invalid)?;
     let sampling = if greedy {
         Sampling::Greedy
     } else {

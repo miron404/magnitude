@@ -1,0 +1,140 @@
+name: Magnitude Lite Linux
+
+on:
+  push:
+    branches: [magnitude-lite]
+    paths:
+      - ".github/workflows/magnitude-lite-linux.yml"
+      - "inference/**"
+      - "LICENSE"
+      - "NOTICE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux x86_64 (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: cpu
+            features: ""
+          - variant: server-vulkan
+            features: server,vulkan
+    env:
+      MAGNITUDE_CI_VARIANT: ${{ matrix.variant }}
+      MAGNITUDE_CI_FEATURES: ${{ matrix.features }}
+      CARGO_INCREMENTAL: "0"
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Acquire pinned toolchain and crate sources
+        working-directory: inference
+        run: |
+          rustup show
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+
+      - name: Compile and check with network access disabled
+        working-directory: inference
+        run: |
+          offline() {
+            sudo unshare --net -- runuser -u "$USER" -- env "PATH=$PATH" CARGO_INCREMENTAL=0 "$@"
+          }
+          features=()
+          if [[ -n "$MAGNITUDE_CI_FEATURES" ]]; then
+            features=(--features "$MAGNITUDE_CI_FEATURES")
+          fi
+          offline cargo build --release --locked --offline -p magnitude-engine-cli "${features[@]}"
+          offline cargo clippy --release --locked --offline -p magnitude-engine-cli "${features[@]}"
+          offline cargo test --release --locked --offline -p magnitude-engine-cli "${features[@]}"
+          file target/release/magnitude-engine
+
+      - name: Verify the published Ollama Gemma 4 header
+        if: matrix.variant == 'cpu'
+        working-directory: inference
+        run: |
+          header="$RUNNER_TEMP/ollama-gemma4-26b.header"
+          curl --fail --location --retry 3 --max-time 120 --range 0-15826495 --max-filesize 15826496 \
+            -o "$header" 'https://registry.ollama.ai/v2/huihui_ai/gemma-4-abliterated/blobs/sha256:ca5296fe39486f4e9269a6b138f94a85944c1cd38987491bc0ff8ecc281872bf'
+          printf '%s  %s\n' 8670ab185b31a5acccae541661a7c33315ea8e8b985f537e6f79ec3e167e8cab "$header" | sha256sum --check
+          sudo unshare --net -- runuser -u "$USER" -- env "PATH=$PATH" CARGO_INCREMENTAL=0 \
+            "MAGNITUDE_OLLAMA_GEMMA4_HEADER=$header" \
+            cargo test --release --locked --offline -p magnitude-engine --test ollama_gemma4 -- --ignored
+
+      - name: Acquire inference test fixtures
+        run: |
+          python3 -m venv "$RUNNER_TEMP/uv"
+          "$RUNNER_TEMP/uv/bin/pip" install uv==0.9.26
+          echo "$RUNNER_TEMP/uv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/uv/bin/uv" sync --project inference/evaluation --frozen --no-dev --package magnitude-rig
+          models="$RUNNER_TEMP/models"
+          mkdir -p "$models"
+          cp inference/target/release/magnitude-engine "$models/magnitude-engine"
+          curl --fail --location --retry 3 --max-time 300 -o "$models/qwen35.gguf" \
+            'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/5aea8824cba95d22990acc6ea66c2c1909530650/Qwen3.5-0.8B-Q4_K_M.gguf'
+          printf '%s  %s\n' bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517 "$models/qwen35.gguf" | sha256sum --check
+
+      - name: Verify real inference in a loopback-only network namespace
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          config = Path.home() / ".magnitude/evaluation/hosts.json"
+          config.parent.mkdir(parents=True, exist_ok=True)
+          temporary = Path(os.environ["RUNNER_TEMP"])
+          config.write_text(json.dumps({"hosts": {"local": {
+              "root": str(temporary / "mrig"), "models": str(temporary / "models"),
+              "temperatures": False, "env": {"MAGNITUDE_CI_VARIANT": os.environ["MAGNITUDE_CI_VARIANT"]},
+          }}}))
+          PY
+          rig() {
+            uv run --project inference/evaluation --frozen --offline --no-sync --package magnitude-rig mrig "$@"
+          }
+          rig setup local
+          rig runs
+          hold=device
+          if [[ "$MAGNITUDE_CI_VARIANT" == cpu ]]; then hold=timed; fi
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$@"' bash \
+            "$USER" -- env "PATH=$PATH" \
+            uv run --project inference/evaluation --frozen --offline --no-sync --package magnitude-rig \
+            mrig script --build HEAD --backend cpu --host local --hold "$hold" \
+            --purpose "Verify real local chat output and termination in the Linux artifact" --estimate 15m \
+            inference/evaluation/scripts/lite_linux_smoke.py > "$RUNNER_TEMP/mrig.log" 2>&1 &
+          run_pid=$!
+          status=0
+          wait "$run_pid" || status=$?
+          cat "$RUNNER_TEMP/mrig.log"
+          exit "$status"
+
+      - name: Prepare binary archive and checksums
+        run: |
+          package="magnitude-lite-linux-x86_64-$MAGNITUDE_CI_VARIANT"
+          mkdir -p "dist/$package"
+          cp inference/target/release/magnitude-engine LICENSE NOTICE "dist/$package/"
+          cd dist
+          (cd "$package" && sha256sum magnitude-engine > SHA256SUMS)
+          tar -czf "$package.tar.gz" "$package"
+          sha256sum "$package.tar.gz" > "$package.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: magnitude-lite-linux-x86_64-${{ matrix.variant }}
+          path: dist/*.tar.gz*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: magnitude-lite-test-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/mrig.log
+            inference/evaluation/results/*/script/benchmark.jsonl
+          if-no-files-found: ignore

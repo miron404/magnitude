@@ -387,8 +387,25 @@ pub fn inspect_components(
     if experts.is_some() && routed_layers == 0 {
         return Err(invalid("Gemma expert metadata names no routed layer"));
     }
+    // Ollama's combined GGUF puts its vision encoder and projector alongside
+    // the text decoder. Image input still uses the separately bound projector.
+    for key in [
+        "vision.attention.head_count",
+        "vision.attention.layer_norm_epsilon",
+        "vision.block_count",
+        "vision.embedding_length",
+        "vision.feed_forward_length",
+        "vision.num_channels",
+        "vision.patch_size",
+        "vision.projector.scale_factor",
+    ] {
+        m.ignore(key);
+    }
     m.finish()?;
-    b.finish()?;
+    let embedded_vision = directory.value("gemma4.vision.block_count").is_some();
+    b.finish_except(|name| {
+        embedded_vision && (name.starts_with("v.") || name == "mm.input_projection.weight")
+    })?;
     let vision = projector
         .map(|projector| describe_projector(projector, hidden))
         .transpose()?;

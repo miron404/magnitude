@@ -186,7 +186,7 @@ fn byte_level_alphabet() -> HashMap<char, u8> {
 
 /// The byte a byte-fallback piece spells. Only the canonical `<0xXX>` form
 /// (uppercase hex) is one, since byte fallback looks pieces up by it.
-fn fallback_byte(piece: &str) -> Option<u8> {
+pub(super) fn fallback_byte(piece: &str) -> Option<u8> {
     let hex = piece.strip_prefix("<0x")?.strip_suffix('>')?;
     let byte = u8::from_str_radix(hex, 16).ok()?;
     (piece == format!("<0x{byte:02X}>")).then_some(byte)

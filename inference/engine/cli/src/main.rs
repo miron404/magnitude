@@ -3,6 +3,7 @@
 mod api;
 mod terminal;
 
+use magnitude_chat::ReasoningIntent;
 use magnitude_engine::chat::SessionLimits;
 use magnitude_engine::composition::{EngineConfiguration, start_in_process};
 use magnitude_engine::invocation::SingleEngine;
@@ -24,11 +25,11 @@ use std::time::{Duration, Instant};
 enum Mode {
     Chat {
         prompt: Option<String>,
-        max_tokens: NonZeroU32,
+        generation: terminal::Generation,
     },
     Bench {
         prompt: Option<String>,
-        max_tokens: NonZeroU32,
+        generation: terminal::Generation,
         runs: NonZeroUsize,
     },
     #[cfg(feature = "server")]
@@ -64,6 +65,9 @@ const USAGE: &str = "Usage: magnitude-engine [chat|bench|serve] --model TARGET.g
   serve   Serve OpenAI Chat Completions over loopback (build with --features server)
 
   --prompt TEXT --max-tokens N                      Chat and bench only
+  --no-thinking | --thinking on|off                Set the chat template's reasoning mode
+  --temperature T --top-p P --top-k K              Chat and bench sampling (T=0 is greedy)
+  --repetition-penalty P --seed N                   Chat and bench sampling
   --host IP --port N --served-model NAME            Serve only, loopback by default
   --model FILE                                     Repeat for GGUF shards
   --device cpu|auto|vulkan|SELECTOR                 CPU by default, Vulkan is opt-in
@@ -141,6 +145,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut prompt = None;
     let mut max_tokens = None;
     let mut runs = None;
+    let mut reasoning = None;
+    let mut sampling = None;
     let defaults = ModelPolicy::default();
     let mut target_shards = Vec::new();
     let mut projector = ProjectorSelection::Discover;
@@ -173,6 +179,34 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--prompt" => prompt = Some(value(&flag, &mut args)?),
             "--max-tokens" => max_tokens = Some(number(&flag, &mut args)?),
             "--runs" => runs = Some(number(&flag, &mut args)?),
+            "--no-thinking" => reasoning = Some(ReasoningIntent::Disabled),
+            "--thinking" => {
+                reasoning = Some(if switch(&flag, &value(&flag, &mut args)?)? {
+                    ReasoningIntent::Enabled
+                } else {
+                    ReasoningIntent::Disabled
+                });
+            }
+            "--temperature" => {
+                sampling.get_or_insert(terminal::DEFAULT_SAMPLING).temperature =
+                    number(&flag, &mut args)?;
+            }
+            "--top-p" => {
+                sampling.get_or_insert(terminal::DEFAULT_SAMPLING).top_p =
+                    number(&flag, &mut args)?;
+            }
+            "--top-k" => {
+                sampling.get_or_insert(terminal::DEFAULT_SAMPLING).top_k =
+                    number(&flag, &mut args)?;
+            }
+            "--repetition-penalty" => {
+                sampling.get_or_insert(terminal::DEFAULT_SAMPLING).repetition_penalty =
+                    number(&flag, &mut args)?;
+            }
+            "--seed" => {
+                sampling.get_or_insert(terminal::DEFAULT_SAMPLING).seed =
+                    number(&flag, &mut args)?;
+            }
             "--host" => host = Some(loopback(&value(&flag, &mut args)?)?),
             "--port" => port = Some(number(&flag, &mut args)?),
             "--served-model" => served_model = Some(value(&flag, &mut args)?),
@@ -239,8 +273,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
     // The upstream benchmark adapter requests its listener with --host/--port.
     let serve = command.as_deref() == Some("serve") || (command.is_none() && listener_options);
     let mode = if serve {
-        if prompt.is_some() || max_tokens.is_some() || runs.is_some() {
-            return Err("--prompt, --max-tokens, and --runs apply to chat or bench".into());
+        if prompt.is_some() || max_tokens.is_some() || runs.is_some() || reasoning.is_some() || sampling.is_some() {
+            return Err("prompt, sampling, reasoning and benchmark flags require chat or bench".into());
         }
         server_mode(SocketAddr::new(
             host.unwrap_or(Ipv4Addr::LOCALHOST.into()),
@@ -250,20 +284,25 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
         if listener_options || served_model.is_some() {
             return Err("--host, --port, and --served-model require serve".into());
         }
-        if command.as_deref() == Some("bench") {
+        let bench = command.as_deref() == Some("bench");
+        let sampling = sampling.unwrap_or(terminal::DEFAULT_SAMPLING);
+        sampling.shaping()?;
+        let generation = terminal::Generation {
+            max_tokens: max_tokens.unwrap_or(NonZeroU32::new(if bench { 64 } else { 256 }).unwrap()),
+            reasoning: reasoning.unwrap_or_default(),
+            sampling,
+        };
+        if bench {
             Mode::Bench {
                 prompt,
-                max_tokens: max_tokens.unwrap_or(NonZeroU32::new(64).unwrap()),
+                generation,
                 runs: runs.unwrap_or(NonZeroUsize::new(3).unwrap()),
             }
         } else {
             if runs.is_some() {
                 return Err("--runs requires bench".into());
             }
-            Mode::Chat {
-                prompt,
-                max_tokens: max_tokens.unwrap_or(NonZeroU32::new(256).unwrap()),
-            }
+            Mode::Chat { prompt, generation }
         }
     };
     let backend = match device {
@@ -390,10 +429,7 @@ fn run() -> Result<(), String> {
     .map_err(|error| error.to_string())?;
     resolved.manifest.tuning = options.tuning;
     resolved.manifest.tuning_trace = options.tuning_trace;
-    eprintln!(
-        "magnitude-engine: host resolution in {:.2} s",
-        load_started.elapsed().as_secs_f64()
-    );
+    tracing::info!(seconds = load_started.elapsed().as_secs_f64(), "resolved model");
     let geometry = &resolved.host.definition().decoder;
     let (context_tokens, vocabulary) = (geometry.context_limit, geometry.vocabulary);
     #[cfg(feature = "server")]
@@ -403,33 +439,36 @@ fn run() -> Result<(), String> {
     let mut worker = std::process::Command::new(
         std::env::current_exe().map_err(|error| format!("locating this executable: {error}"))?,
     );
+    #[cfg(unix)]
+    if matches!(options.mode, Mode::Chat { prompt: None, .. }) {
+        use std::os::unix::process::CommandExt;
+        // Terminal SIGINT belongs to the chat, whose request drop cancels the worker.
+        worker.process_group(0);
+    }
     worker.arg(WORKER_ARGUMENT);
     let ready = start_in_process(resolved, worker, |progress| {
         // Each step once; its measured progress repeats per unit and weight.
         let step = std::mem::discriminant(&progress);
         if reported != Some(step) {
             reported = Some(step);
-            eprintln!("magnitude-engine: load {progress:?}");
+            tracing::info!(?progress, "loading model");
         }
     })
     .map_err(|error| error.to_string())?;
-    eprintln!(
-        "magnitude-engine: worker readiness in {:.2} s",
-        worker_started.elapsed().as_secs_f64()
-    );
+    tracing::info!(seconds = worker_started.elapsed().as_secs_f64(), "worker ready");
     let backend = ready.ready_info().backend;
     let (host, engine, _) = ready.into_parts();
     let limits = SessionLimits {
         output_capacity: options.output_capacity,
         max_output_bytes: 8 << 20,
     };
-    eprintln!(
-        "magnitude-engine: model={} path=native backend={} context={} vocabulary={} ready in {:.2} s",
-        options.served_model,
-        backend.as_str(),
+    tracing::info!(
+        model = %options.served_model,
+        backend = backend.as_str(),
         context_tokens,
         vocabulary,
-        load_started.elapsed().as_secs_f64()
+        seconds = load_started.elapsed().as_secs_f64(),
+        "model ready"
     );
     let runtime = seismic_threads_tokio::runtime().map_err(|error| error.to_string())?;
     #[cfg(feature = "server")]
@@ -443,14 +482,14 @@ fn run() -> Result<(), String> {
     let engine = SingleEngine::new(options.served_model, host, engine);
     runtime.block_on(async move {
         match options.mode {
-            Mode::Chat { prompt, max_tokens } => {
-                terminal::chat(engine, limits, prompt, max_tokens).await
+            Mode::Chat { prompt, generation } => {
+                terminal::chat(engine, limits, prompt, generation).await
             }
             Mode::Bench {
                 prompt,
-                max_tokens,
+                generation,
                 runs,
-            } => terminal::bench(engine, limits, prompt, max_tokens, runs).await,
+            } => terminal::bench(engine, limits, prompt, generation, runs).await,
             #[cfg(feature = "server")]
             Mode::Serve(address) => api::serve(engine, limits, identity, address).await,
         }

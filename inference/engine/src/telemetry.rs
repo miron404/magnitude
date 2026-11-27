@@ -2,11 +2,11 @@
 
 use magnitude_chat::conformance::Conformance;
 
-/// The level `RUST_LOG` sets, `info` where it is unset or empty: every
+/// The level `RUST_LOG` sets, `warn` where it is unset or empty: every
 /// Magnitude process's log filter. A `RUST_LOG` that is no filter is refused.
 pub fn log_filter() -> Result<tracing_subscriber::EnvFilter, String> {
     tracing_subscriber::EnvFilter::builder()
-        .with_default_directive(tracing_subscriber::filter::LevelFilter::INFO.into())
+        .with_default_directive(tracing_subscriber::filter::LevelFilter::WARN.into())
         .from_env()
         .map_err(|error| format!("RUST_LOG is not a log filter: {error}"))
 }

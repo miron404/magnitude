@@ -348,7 +348,16 @@ impl<'a> Tensors<'a> {
 
     /// Proves every stored tensor was bound, naming every one that was not.
     pub fn finish(self) -> Result<(), HeaderError> {
-        let unbound = self.unbound().map(str::to_owned).collect::<Vec<_>>();
+        self.finish_except(|_| false)
+    }
+
+    /// Checks the tensors owned by this definition, excluding a sibling component.
+    pub fn finish_except(self, sibling: impl Fn(&str) -> bool) -> Result<(), HeaderError> {
+        let unbound = self
+            .unbound()
+            .filter(|name| !sibling(name))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         if unbound.is_empty() {
             Ok(())
         } else {

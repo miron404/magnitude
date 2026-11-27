@@ -119,6 +119,8 @@ jobs:
           package="magnitude-lite-linux-x86_64-$MAGNITUDE_CI_VARIANT"
           mkdir -p "dist/$package"
           cp inference/target/release/magnitude-engine LICENSE NOTICE "dist/$package/"
+          cp inference/engine/templates/native/LICENSE.llama.cpp "dist/$package/"
+          cp inference/seismic-std/THIRD_PARTY.md "dist/$package/THIRD_PARTY.seismic-std.md"
           cd dist
           (cd "$package" && sha256sum magnitude-engine > SHA256SUMS)
           tar -czf "$package.tar.gz" "$package"

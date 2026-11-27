@@ -27,16 +27,22 @@ inference/target/release/magnitude-engine chat \
 
 inference/target/release/magnitude-engine chat \
   --model /path/to/model.gguf --context-tokens 4096 \
-  --prompt 'Explain why the sky is blue.'
+  --no-thinking --temperature 0.7 --top-p 0.95 --top-k 40 \
+  --repetition-penalty 1.05 --seed 42 --prompt 'Explain why the sky is blue.'
 
 inference/target/release/magnitude-engine bench \
   --model /path/to/model.gguf --context-tokens 4096 \
   --max-tokens 64 --runs 3
 ```
 
-In the terminal, enter one turn per line. Use `/reset` to clear history and `/exit` or EOF to quit. `bench` loads once and prints JSON per round with prompt and output token counts, prefill and decode durations, time to first token, request wall time, and speculative-decoding counts. It uses greedy sampling and a fresh prompt for each round. The context setting must fit the model's declared limit. Omitting it uses the model's declared limit.
+In the terminal, enter one turn per line. Use `/help` to list commands, `/reset` to clear history, and `/exit` or EOF to quit. Ctrl+C interrupts the current generation and discards that turn from history. Chat writes the stop reason, input and output token counts, time to first token, and decode rate to stderr. Terminal output styles headings, bullets, bold, and code. Redirected stdout preserves the generated Markdown.
+
+`--no-thinking` and `--thinking on|off` select a template-supported reasoning mode. Chat and bench use the model template's default mode unless requested. Temperature defaults to 0 for greedy decoding. Use a positive temperature for sampling with `--top-p`, `--top-k`, and `--seed`. Set `RUST_LOG=info` to see model loading and engine diagnostics.
+
+`bench` loads once and prints JSON per round with token counts, prefill and decode durations, time to first token, request wall time, termination reason, and speculative-decoding counts. Each round starts with a fresh prompt and suppresses EOS for a fixed generation workload. The context setting must fit the model's declared limit. Omitting it uses the model's declared limit.
 
 - Repeat `--model` to supply all shards of a GGUF. `--projector FILE` supplies a local vision projector. `--no-projector` turns off sibling projector discovery.
+- For text chat with an Ollama-format Gemma 4 blob, use its existing local file as `--model` with `--no-projector`. Recognized inline vision data is left unused. A bundled Gemma 4 instruction template is available for that format when the file carries no template.
 - Pass `--device vulkan` to select Vulkan in a build with Vulkan support. `--device auto` selects a usable accelerator and falls back to CPU.
 - Pass `--cache-dir DIR` to retain local tuning records. `--tuning-budget SECONDS`, `--fresh-tuning`, and `--tuning-trace FILE` control preparation. A cold tuning run can take substantially longer than a cached load.
 - The engine retains native quantized-weight inference, KV codecs, MoE expert streaming, and host/disk placement. `--weight-cap BYTES` or `--device-room BYTES` constrains placement. The planner chooses a feasible placement for the model and storage it discovers.
@@ -55,5 +61,9 @@ curl -fsS http://127.0.0.1:8080/v1/chat/completions \
 ```
 
 The server accepts loopback addresses only. It provides `/v1/models`, `/v1/chat/completions` with JSON or streaming responses, and local diagnostics. Image input uses embedded data URLs. The application has no updater, download client, or telemetry exporter. See the [source and dependency audit](inference/AUDIT.md) for the trust boundary around native code and driver selection.
+
+### Linux CI artifacts
+
+The `Magnitude Lite Linux` workflow builds CPU and server+Vulkan archives from source. Each archive includes `magnitude-engine` and its `SHA256SUMS`. Check the downloaded archive with `sha256sum -c ARCHIVE.tar.gz.sha256`, then extract it and check the executable with `sha256sum -c SHA256SUMS` in the extracted directory. [GitHub Actions runs](https://github.com/miron404/magnitude/actions/workflows/magnitude-lite-linux.yml)
 
 The engine is licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for upstream and vendored-source attribution.

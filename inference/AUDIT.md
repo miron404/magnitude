@@ -4,7 +4,7 @@
 
 The upstream baseline is `252f74a01e48bb18885654cf74b9fc5e95e02004`. Its Rust entry point is `inference/engine/cli`, independently of the Bun release pipeline. The fork makes that target the default member, with `evaluation/harness` available for `mrig`. Cargo resolves the engine, executor, model families, chat/templates, generation, scheduling, state, kernels, Seismic and their path dependencies. The isolated filesystem/process helpers in `service/utils` are part of that graph.
 
-The workspace excludes the hosted service, model acquisition, desktop launcher, update pipeline, web UI, TypeScript packages, agent integrations and Python bindings from the source build. Their upstream source remains in the checkout for reference. The native template implementation is vendored in `engine/templates/native`. The separate `native/llama-cpp-rs` submodule is outside the CLI dependency graph.
+The workspace excludes the hosted service, model acquisition, desktop launcher, update pipeline, web UI, TypeScript packages, agent integrations and Python bindings from the source build. Their upstream source remains in the checkout for reference. The native template implementation is vendored in `engine/templates/native`. The fork drops the dangling `native/llama-cpp-rs` gitlink, which the CLI does not use.
 
 To reproduce the Linux dependency inventory from `inference/`:
 
@@ -53,3 +53,13 @@ The final `server` release build succeeded offline. `mrig` run `20261126T231713Z
 The API and benchmark runs were traced with `strace -f` across the CLI and its preparation worker. The traces showed zero outbound IP connections or sends to explicit IP destinations, zero NVIDIA driver loads, and zero IP sockets in benchmark mode. `readelf` reported an x86‑64 ELF executable linked to the standard GNU C and C++ runtime libraries. The traced run verifies behavior under the selected workload, with timing affected by tracing.
 
 The two CLI unit tests and scoped release Clippy checks for both the default CPU configuration and `server,vulkan` passed in `mrig` run `20261126T232140Z-script-809ce2`. The VM exposes no `/dev/dri` device. Vulkan coverage here is compilation. Runtime coverage is one dense quantized CPU model, including a cold preparation and its cached reload. MoE streaming, SSD offload and speculative decoding retain their engine implementations and were outside this workload.
+
+## Ollama Gemma 4 compatibility
+
+The strict parser at upstream revision `252f74a` rejected the eight Ollama vision keys. The published 26B Q4_K_M header also contains inline vision tensors, marks its Gemma BPE tokenizer as `llama` with pre-tokenizer `gemma4`, and omits the embedded chat template. The decoder excludes only the eight known vision metadata keys and the verified inline vision tensor namespace and projector role. It still checks every text tensor, including expert geometry and scale weights. The bundled chat template is the existing upstream Gemma 4 instruction template. [Ollama model](https://ollama.com/huihui_ai/gemma-4-abliterated:26b) · [Ollama GGUF compatibility code](https://github.com/ollama/ollama/blob/main/llama/compat/llama-ollama-compat.cpp)
+
+## Comparing CPU decode
+
+The hardware report of 18.85 tokens/s for Lite and 26.14 tokens/s for Ollama puts Lite about 28% behind on that workload. The original 12.74 tokens/s measurement above used a different host and a 32-token run. The fork leaves Qwen's numerical graph, CPU kernels, expert placement, and scheduler in place. Its benchmark suppresses EOS, disables prefix reuse, and divides the output tokens after the first by the engine's measured decode duration. Compare the same GGUF SHA, rendered prompt and token counts, context, sampling, speculative mode, warmed tuning state, and permitted physical cores. Magnitude selects its CPU pool from the process affinity and CPU quota. Runner timings and the previous VM result each describe their own workload.
+
+Linux CI measures three 128-token CPU rounds through `mrig` after checking an actual chat response. The test log includes TTFT, measured decode time and request wall time so each timing boundary can be compared separately.

@@ -24,6 +24,10 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 
+[dev-dependencies]
+magnitude-artifacts = { path = "../artifacts" }
+magnitude-family-gemma4 = { path = "../families/gemma4" }
+
 [features]
 server = ["dep:axum", "dep:futures-util", "dep:magnitude-serving", "tokio/net"]
 vulkan = ["seismic/vulkan"]

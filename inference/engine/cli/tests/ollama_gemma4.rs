@@ -1,4 +1,4 @@
-//! Regression against the header of the published Ollama 26B artifact.
+//! Regression against the published Ollama 26B header, without fetching its weights.
 
 use magnitude_artifacts::{ArtifactIdentity, PackageIdentity, TemplatePayload, TokenizerPayload, gguf};
 use magnitude_chat::artifacts::{gguf_byte_bpe, gguf_templates};

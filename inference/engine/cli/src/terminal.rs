@@ -226,7 +226,9 @@ async fn reply(
     let mut text = String::new();
     let mut markdown = Markdown::new(out.is_terminal());
     let mut latest = None;
-    let run = generate(
+    // The session future owns preparation and decoding state. Keep the
+    // cancellation select from copying that state into its stack frame.
+    let run = Box::pin(generate(
         engine,
         limits,
         request(entries, generation, false)?,
@@ -256,7 +258,7 @@ async fn reply(
             }
             Ok(())
         },
-    );
+    ));
     let result = if interactive {
         tokio::select! {
             biased;

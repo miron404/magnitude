@@ -439,12 +439,6 @@ fn run() -> Result<(), String> {
     let mut worker = std::process::Command::new(
         std::env::current_exe().map_err(|error| format!("locating this executable: {error}"))?,
     );
-    #[cfg(unix)]
-    if matches!(options.mode, Mode::Chat { prompt: None, .. }) {
-        use std::os::unix::process::CommandExt;
-        // Terminal SIGINT belongs to the chat, whose request drop cancels the worker.
-        worker.process_group(0);
-    }
     worker.arg(WORKER_ARGUMENT);
     let ready = start_in_process(resolved, worker, |progress| {
         // Each step once; its measured progress repeats per unit and weight.

@@ -54,8 +54,27 @@ jobs:
           fi
           offline cargo build --release --locked --offline -p magnitude-engine-cli "${features[@]}"
           offline cargo clippy --release --locked --offline -p magnitude-engine-cli "${features[@]}"
-          offline cargo test --release --locked --offline -p magnitude-engine-cli "${features[@]}"
+          offline cargo test --release --locked --offline -p magnitude-engine-cli --bin magnitude-engine "${features[@]}"
           file target/release/magnitude-engine
+
+      - name: Prepare binary archive and checksums
+        run: |
+          package="magnitude-lite-linux-x86_64-$MAGNITUDE_CI_VARIANT"
+          mkdir -p "dist/$package"
+          strip --strip-debug -o "dist/$package/magnitude-engine" inference/target/release/magnitude-engine
+          cp LICENSE NOTICE "dist/$package/"
+          cp inference/engine/templates/native/LICENSE.llama.cpp "dist/$package/"
+          cp inference/seismic-std/THIRD_PARTY.md "dist/$package/THIRD_PARTY.seismic-std.md"
+          cd dist
+          (cd "$package" && sha256sum magnitude-engine > SHA256SUMS)
+          tar -czf "$package.tar.gz" "$package"
+          sha256sum "$package.tar.gz" > "$package.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: magnitude-lite-linux-x86_64-${{ matrix.variant }}
+          path: dist/*.tar.gz*
+          if-no-files-found: error
 
       - name: Verify the published Ollama Gemma 4 header
         if: matrix.variant == 'cpu'
@@ -67,7 +86,7 @@ jobs:
           printf '%s  %s\n' 8670ab185b31a5acccae541661a7c33315ea8e8b985f537e6f79ec3e167e8cab "$header" | sha256sum --check
           sudo unshare --net -- runuser -u "$USER" -- env "PATH=$PATH" CARGO_INCREMENTAL=0 \
             "MAGNITUDE_OLLAMA_GEMMA4_HEADER=$header" \
-            cargo test --release --locked --offline -p magnitude-engine --test ollama_gemma4 -- --ignored
+            cargo test --release --locked --offline -p magnitude-engine-cli --test ollama_gemma4 -- --ignored
 
       - name: Acquire inference test fixtures
         run: |
@@ -77,7 +96,7 @@ jobs:
           "$RUNNER_TEMP/uv/bin/uv" sync --project inference/evaluation --frozen --no-dev --package magnitude-rig
           models="$RUNNER_TEMP/models"
           mkdir -p "$models"
-          cp inference/target/release/magnitude-engine "$models/magnitude-engine"
+          cp "dist/magnitude-lite-linux-x86_64-$MAGNITUDE_CI_VARIANT/magnitude-engine" "$models/magnitude-engine"
           curl --fail --location --retry 3 --max-time 300 -o "$models/qwen35.gguf" \
             'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/5aea8824cba95d22990acc6ea66c2c1909530650/Qwen3.5-0.8B-Q4_K_M.gguf'
           printf '%s  %s\n' bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517 "$models/qwen35.gguf" | sha256sum --check
@@ -113,24 +132,6 @@ jobs:
           wait "$run_pid" || status=$?
           cat "$RUNNER_TEMP/mrig.log"
           exit "$status"
-
-      - name: Prepare binary archive and checksums
-        run: |
-          package="magnitude-lite-linux-x86_64-$MAGNITUDE_CI_VARIANT"
-          mkdir -p "dist/$package"
-          cp inference/target/release/magnitude-engine LICENSE NOTICE "dist/$package/"
-          cp inference/engine/templates/native/LICENSE.llama.cpp "dist/$package/"
-          cp inference/seismic-std/THIRD_PARTY.md "dist/$package/THIRD_PARTY.seismic-std.md"
-          cd dist
-          (cd "$package" && sha256sum magnitude-engine > SHA256SUMS)
-          tar -czf "$package.tar.gz" "$package"
-          sha256sum "$package.tar.gz" > "$package.tar.gz.sha256"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: magnitude-lite-linux-x86_64-${{ matrix.variant }}
-          path: dist/*.tar.gz*
-          if-no-files-found: error
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
